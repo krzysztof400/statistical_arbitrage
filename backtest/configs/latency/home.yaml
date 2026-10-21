@@ -1,0 +1,13 @@
+# Placeholder values. Replace with measurements from the intended deployment.
+# An empirical market-data latency measured by the recorder is only valid for
+# the recorder's network position.
+market_data:
+  distribution: constant
+  value_ns: 5000000
+order:
+  distribution: constant
+  value_ns: 5000000
+ack:
+  distribution: constant
+  value_ns: 5000000
+processing_ns: 0

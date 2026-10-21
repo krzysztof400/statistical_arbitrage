@@ -1,0 +1,12 @@
+# Placeholder values. Replace with measurements from the intended deployment.
+# This preset is not a claim about Bybit's actual network latency.
+market_data:
+  distribution: constant
+  value_ns: 1000000
+order:
+  distribution: constant
+  value_ns: 1000000
+ack:
+  distribution: constant
+  value_ns: 1000000
+processing_ns: 0
