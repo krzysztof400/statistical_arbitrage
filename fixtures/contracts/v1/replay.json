@@ -1,0 +1,743 @@
+{
+  "schema_version": 1,
+  "stream_id": "fixture",
+  "sessions": [
+    "s0",
+    "s1"
+  ],
+  "files": [
+    "part0.jsonl",
+    "overlap.jsonl"
+  ],
+  "records": [
+    {
+      "source": [
+        0,
+        1
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000000",
+      "message": {
+        "_meta": "connected"
+      }
+    },
+    {
+      "source": [
+        0,
+        2
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000001",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "snapshot",
+        "cts": 1700000001000,
+        "ts": 1700000001001,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 10,
+          "seq": 100,
+          "b": [
+            [
+              "100",
+              "0.003"
+            ]
+          ],
+          "a": [
+            [
+              "100.5",
+              "0.004"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        3
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000002",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "delta",
+        "cts": 1700000001002,
+        "ts": 1700000001003,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 12,
+          "seq": 102,
+          "b": [],
+          "a": [
+            [
+              "100.5",
+              "0.002"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        4
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000003",
+      "message": {
+        "topic": "publicTrade.AAAUSDT",
+        "data": [
+          {
+            "T": 1700000001001,
+            "s": "AAAUSDT",
+            "S": "Buy",
+            "p": "100.5",
+            "v": "0.002",
+            "i": "t1"
+          },
+          {
+            "T": 1700000001002,
+            "s": "AAAUSDT",
+            "S": "Buy",
+            "p": "100.5",
+            "v": "0.002",
+            "i": "t2"
+          }
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        5
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000004",
+      "message": {
+        "topic": "orderbook.50.BBBUSDT",
+        "type": "snapshot",
+        "cts": 1700000001002,
+        "ts": 1700000001003,
+        "data": {
+          "s": "BBBUSDT",
+          "u": 20,
+          "seq": 200,
+          "b": [
+            [
+              "10",
+              "0.2"
+            ]
+          ],
+          "a": [
+            [
+              "10.25",
+              "0.3"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        6
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000005",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "delta",
+        "cts": 1700000001003,
+        "ts": 1700000001004,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 1,
+          "seq": 1,
+          "b": [
+            [
+              "100",
+              "0.005"
+            ]
+          ],
+          "a": [
+            [
+              "100.5",
+              "0.005"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        7
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000006",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "delta",
+        "cts": 1700000001004,
+        "ts": 1700000001005,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 2,
+          "seq": 2,
+          "b": [
+            [
+              "100.5",
+              "0.001"
+            ]
+          ],
+          "a": []
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        8
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000007",
+      "message": {
+        "_meta": "disconnected"
+      }
+    },
+    {
+      "source": [
+        0,
+        9
+      ],
+      "session_order": 1,
+      "recv_ns": "1700000002000000008",
+      "message": {
+        "_meta": "connected"
+      }
+    },
+    {
+      "source": [
+        0,
+        10
+      ],
+      "session_order": 1,
+      "recv_ns": "1700000002000000009",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "delta",
+        "cts": 1700000001004,
+        "ts": 1700000001005,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 3,
+          "seq": 3,
+          "b": [],
+          "a": [
+            [
+              "101",
+              "0.002"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        11
+      ],
+      "session_order": 1,
+      "recv_ns": "1700000002000000010",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "snapshot",
+        "cts": 1700000001005,
+        "ts": 1700000001006,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 10,
+          "seq": 100,
+          "b": [
+            [
+              "100",
+              "0.003"
+            ]
+          ],
+          "a": [
+            [
+              "100.5",
+              "0.004"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "source": [
+        0,
+        12
+      ],
+      "session_order": 1,
+      "recv_ns": "1700000002000000011",
+      "message": {
+        "topic": "publicTrade.AAAUSDT",
+        "data": [
+          {
+            "T": 1700000001005,
+            "s": "AAAUSDT",
+            "S": "Buy",
+            "p": "100.5",
+            "v": "0.002",
+            "i": "t1"
+          }
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        13
+      ],
+      "session_order": 1,
+      "recv_ns": "1700000002000000012",
+      "message": {
+        "_meta": "disconnected"
+      }
+    },
+    {
+      "source": [
+        0,
+        3
+      ],
+      "session_order": 0,
+      "recv_ns": "1700000002000000002",
+      "message": {
+        "topic": "orderbook.50.AAAUSDT",
+        "type": "delta",
+        "cts": 1700000001002,
+        "ts": 1700000001003,
+        "data": {
+          "s": "AAAUSDT",
+          "u": 12,
+          "seq": 102,
+          "b": [],
+          "a": [
+            [
+              "100.5",
+              "0.002"
+            ]
+          ]
+        }
+      },
+      "stored_at": [
+        1,
+        1
+      ]
+    }
+  ],
+  "expected_events": [
+    {
+      "source": [
+        0,
+        1,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000000",
+      "time_ns": "1700000001000000000",
+      "time_source": "session_anchor",
+      "kind": "connected",
+      "payload": null
+    },
+    {
+      "source": [
+        0,
+        2,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000001",
+      "time_ns": "1700000001000000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "10",
+        "sequence": "100",
+        "reset_epoch": 1,
+        "is_snapshot": true,
+        "bids": [
+          [
+            "200",
+            "3"
+          ]
+        ],
+        "asks": [
+          [
+            "201",
+            "4"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        4,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000003",
+      "time_ns": "1700000001001000000",
+      "time_source": "T",
+      "kind": "trade",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "trade_id": "t1",
+        "trade_time_ns": "1700000001001000000",
+        "side": "Buy",
+        "price": "201",
+        "quantity": "2"
+      }
+    },
+    {
+      "source": [
+        0,
+        4,
+        1
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000003",
+      "time_ns": "1700000001002000000",
+      "time_source": "T",
+      "kind": "trade",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "trade_id": "t2",
+        "trade_time_ns": "1700000001002000000",
+        "side": "Buy",
+        "price": "201",
+        "quantity": "2"
+      }
+    },
+    {
+      "source": [
+        0,
+        3,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000002",
+      "time_ns": "1700000001002000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "12",
+        "sequence": "102",
+        "reset_epoch": 1,
+        "is_snapshot": false,
+        "bids": [],
+        "asks": [
+          [
+            "201",
+            "2"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        5,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000004",
+      "time_ns": "1700000001002000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "BBBUSDT",
+        "topic": "orderbook.50.BBBUSDT",
+        "update_id": "20",
+        "sequence": "200",
+        "reset_epoch": 1,
+        "is_snapshot": true,
+        "bids": [
+          [
+            "40",
+            "2"
+          ]
+        ],
+        "asks": [
+          [
+            "41",
+            "3"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        6,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000005",
+      "time_ns": "1700000001003000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "1",
+        "sequence": "1",
+        "reset_epoch": 2,
+        "is_snapshot": true,
+        "bids": [
+          [
+            "200",
+            "5"
+          ]
+        ],
+        "asks": [
+          [
+            "201",
+            "5"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        7,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000006",
+      "time_ns": "1700000001004000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "2",
+        "sequence": "2",
+        "reset_epoch": 2,
+        "is_snapshot": false,
+        "bids": [
+          [
+            "201",
+            "1"
+          ]
+        ],
+        "asks": []
+      }
+    },
+    {
+      "source": [
+        0,
+        8,
+        0
+      ],
+      "session_order": 0,
+      "session_id": "s0",
+      "recv_ns": "1700000002000000007",
+      "time_ns": "1700000001004000000",
+      "time_source": "session_anchor",
+      "kind": "disconnected",
+      "payload": null
+    },
+    {
+      "source": [
+        0,
+        9,
+        0
+      ],
+      "session_order": 1,
+      "session_id": "s1",
+      "recv_ns": "1700000002000000008",
+      "time_ns": "1700000001004000000",
+      "time_source": "session_anchor",
+      "kind": "connected",
+      "payload": null
+    },
+    {
+      "source": [
+        0,
+        10,
+        0
+      ],
+      "session_order": 1,
+      "session_id": "s1",
+      "recv_ns": "1700000002000000009",
+      "time_ns": "1700000001004000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "3",
+        "sequence": "3",
+        "reset_epoch": 0,
+        "is_snapshot": false,
+        "bids": [],
+        "asks": [
+          [
+            "202",
+            "2"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        12,
+        0
+      ],
+      "session_order": 1,
+      "session_id": "s1",
+      "recv_ns": "1700000002000000011",
+      "time_ns": "1700000001005000000",
+      "time_source": "T",
+      "kind": "trade",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "trade_id": "t1",
+        "trade_time_ns": "1700000001005000000",
+        "side": "Buy",
+        "price": "201",
+        "quantity": "2"
+      }
+    },
+    {
+      "source": [
+        0,
+        11,
+        0
+      ],
+      "session_order": 1,
+      "session_id": "s1",
+      "recv_ns": "1700000002000000010",
+      "time_ns": "1700000001005000000",
+      "time_source": "cts",
+      "kind": "book",
+      "payload": {
+        "symbol": "AAAUSDT",
+        "topic": "orderbook.50.AAAUSDT",
+        "update_id": "10",
+        "sequence": "100",
+        "reset_epoch": 1,
+        "is_snapshot": true,
+        "bids": [
+          [
+            "200",
+            "3"
+          ]
+        ],
+        "asks": [
+          [
+            "201",
+            "4"
+          ]
+        ]
+      }
+    },
+    {
+      "source": [
+        0,
+        13,
+        0
+      ],
+      "session_order": 1,
+      "session_id": "s1",
+      "recv_ns": "1700000002000000012",
+      "time_ns": "1700000001005000000",
+      "time_source": "session_anchor",
+      "kind": "disconnected",
+      "payload": null
+    }
+  ],
+  "expected_duplicate_count": 1,
+  "expected_book_checks": [
+    {
+      "after_event": 1,
+      "symbol": "AAAUSDT",
+      "valid": true,
+      "best_bid": "200",
+      "best_ask": "201"
+    },
+    {
+      "after_event": 4,
+      "symbol": "AAAUSDT",
+      "valid": true,
+      "best_bid": "200",
+      "best_ask": "201"
+    },
+    {
+      "after_event": 5,
+      "symbol": "BBBUSDT",
+      "valid": true,
+      "best_bid": "40",
+      "best_ask": "41"
+    },
+    {
+      "after_event": 6,
+      "symbol": "AAAUSDT",
+      "valid": true,
+      "best_bid": "200",
+      "best_ask": "201"
+    },
+    {
+      "after_event": 7,
+      "symbol": "AAAUSDT",
+      "valid": false,
+      "best_bid": null,
+      "best_ask": null
+    },
+    {
+      "after_event": 8,
+      "symbol": "BBBUSDT",
+      "valid": false,
+      "best_bid": null,
+      "best_ask": null
+    },
+    {
+      "after_event": 10,
+      "symbol": "AAAUSDT",
+      "valid": false,
+      "best_bid": null,
+      "best_ask": null
+    },
+    {
+      "after_event": 12,
+      "symbol": "AAAUSDT",
+      "valid": true,
+      "best_bid": "200",
+      "best_ask": "201"
+    },
+    {
+      "after_event": 13,
+      "symbol": "AAAUSDT",
+      "valid": false,
+      "best_bid": null,
+      "best_ask": null
+    }
+  ]
+}

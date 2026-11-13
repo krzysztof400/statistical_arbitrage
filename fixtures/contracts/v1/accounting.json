@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "currency": "USDT",
+  "initial_cash": "100",
+  "maker_bps": "-1",
+  "taker_bps": "10",
+  "actions": [
+    {
+      "kind": "fill",
+      "symbol": "AAAUSDT",
+      "side": "Buy",
+      "price": "200",
+      "quantity": "1",
+      "liquidity": "taker"
+    },
+    {
+      "kind": "fill",
+      "symbol": "AAAUSDT",
+      "side": "Buy",
+      "price": "201",
+      "quantity": "2",
+      "liquidity": "taker"
+    },
+    {
+      "kind": "fill",
+      "symbol": "AAAUSDT",
+      "side": "Sell",
+      "price": "202",
+      "quantity": "1",
+      "liquidity": "taker"
+    },
+    {
+      "kind": "fill",
+      "symbol": "AAAUSDT",
+      "side": "Sell",
+      "price": "198",
+      "quantity": "3",
+      "liquidity": "taker"
+    },
+    {
+      "kind": "fill",
+      "symbol": "BBBUSDT",
+      "side": "Buy",
+      "price": "40",
+      "quantity": "2",
+      "liquidity": "taker"
+    },
+    {
+      "kind": "mark",
+      "symbol": "AAAUSDT",
+      "price": "196/1"
+    },
+    {
+      "kind": "mark",
+      "symbol": "BBBUSDT",
+      "price": "44/1"
+    },
+    {
+      "kind": "funding",
+      "symbol": "AAAUSDT",
+      "mark": "196/1",
+      "rate": "0.01"
+    },
+    {
+      "kind": "funding",
+      "symbol": "BBBUSDT",
+      "mark": "44/1",
+      "rate": "0.01"
+    }
+  ],
+  "expected_fill_notionals": [
+    "1/10",
+    "201/1000",
+    "101/1000",
+    "297/1000",
+    "2/1"
+  ],
+  "expected_checkpoints": [
+    {
+      "after_action": 1,
+      "symbol": "AAAUSDT",
+      "position": "3",
+      "basis": "301/1000",
+      "average_entry_ticks": "602/3",
+      "realized": "0/1",
+      "equity": null
+    },
+    {
+      "after_action": 2,
+      "symbol": "AAAUSDT",
+      "position": "2",
+      "basis": "301/1500",
+      "average_entry_ticks": "602/3",
+      "realized": "1/1500",
+      "equity": null
+    },
+    {
+      "after_action": 3,
+      "symbol": "AAAUSDT",
+      "position": "-1",
+      "basis": "99/1000",
+      "average_entry_ticks": "198/1",
+      "realized": "-1/500",
+      "equity": null
+    }
+  ],
+  "expected_positions": [
+    {
+      "symbol": "AAAUSDT",
+      "position": "-1",
+      "basis": "99/1000",
+      "average_entry_ticks": "198/1",
+      "mark": "196/1",
+      "realized": "-1/500",
+      "unrealized": "1/1000",
+      "fees": "699/1000000",
+      "funding": "49/50000"
+    },
+    {
+      "symbol": "BBBUSDT",
+      "position": "2",
+      "basis": "2/1",
+      "average_entry_ticks": "40/1",
+      "mark": "44/1",
+      "realized": "0/1",
+      "unrealized": "1/5",
+      "fees": "1/500",
+      "funding": "-11/500"
+    }
+  ],
+  "expected_totals": {
+    "realized": "-1/500",
+    "unrealized": "201/1000",
+    "fees": "2699/1000000",
+    "funding": "-1051/50000",
+    "cash": "99974281/1000000",
+    "equity": "100175281/1000000"
+  },
+  "expected_equity_display": "100.17528100",
+  "fee_cases": [
+    {
+      "symbol": "BBBUSDT",
+      "price": "40",
+      "quantity": "2",
+      "liquidity": "maker",
+      "expected_fee": "-1/5000"
+    }
+  ],
+  "rounding_cases": [
+    {
+      "exact": "1.000000005",
+      "display": "1.00000000"
+    },
+    {
+      "exact": "1.000000015",
+      "display": "1.00000002"
+    },
+    {
+      "exact": "-1.000000005",
+      "display": "-1.00000000"
+    },
+    {
+      "exact": "-1.000000015",
+      "display": "-1.00000002"
+    }
+  ]
+}

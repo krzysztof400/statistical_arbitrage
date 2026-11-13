@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "venue": "bybit",
+  "category": "linear",
+  "instruments": [
+    {
+      "symbol": "AAAUSDT",
+      "base_coin": "AAA",
+      "quote_coin": "USDT",
+      "settle_coin": "USDT",
+      "tick_size": "0.5",
+      "qty_step": "0.001"
+    },
+    {
+      "symbol": "BBBUSDT",
+      "base_coin": "BBB",
+      "quote_coin": "USDT",
+      "settle_coin": "USDT",
+      "tick_size": "0.25",
+      "qty_step": "0.1"
+    }
+  ]
+}

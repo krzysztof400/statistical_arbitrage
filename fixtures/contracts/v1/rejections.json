@@ -1,0 +1,309 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "name": "missing_cts_with_ts_present",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "ts": 1700000001001,
+            "data": {
+              "s": "AAAUSDT",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100",
+                  "0.003"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "missing_timestamp",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "missing_trade_time",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "publicTrade.AAAUSDT",
+            "data": [
+              {
+                "s": "AAAUSDT",
+                "S": "Buy",
+                "p": "100.5",
+                "v": "0.002",
+                "i": "t1"
+              },
+              {
+                "T": 1700000001002,
+                "s": "AAAUSDT",
+                "S": "Buy",
+                "p": "100.5",
+                "v": "0.002",
+                "i": "t2"
+              }
+            ]
+          }
+        }
+      ],
+      "expected_error": "missing_timestamp",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "null_cts",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "cts": null,
+            "ts": 1700000001001,
+            "data": {
+              "s": "AAAUSDT",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100",
+                  "0.003"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "invalid_timestamp",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "ns_overflow",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "cts": 9223372036855,
+            "ts": 1700000001001,
+            "data": {
+              "s": "AAAUSDT",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100",
+                  "0.003"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "timestamp_overflow",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "off_grid_price",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "cts": 1700000001000,
+            "ts": 1700000001001,
+            "data": {
+              "s": "AAAUSDT",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100.1",
+                  "0.003"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "off_grid",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "off_grid_quantity",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "cts": 1700000001000,
+            "ts": 1700000001001,
+            "data": {
+              "s": "AAAUSDT",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100",
+                  "0.0015"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "off_grid",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "symbol_disagrees_with_topic",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "topic": "orderbook.50.AAAUSDT",
+            "type": "snapshot",
+            "cts": 1700000001000,
+            "ts": 1700000001001,
+            "data": {
+              "s": "UNKNOWN",
+              "u": 10,
+              "seq": 100,
+              "b": [
+                [
+                  "100",
+                  "0.003"
+                ]
+              ],
+              "a": [
+                [
+                  "100.5",
+                  "0.004"
+                ]
+              ]
+            }
+          }
+        }
+      ],
+      "expected_error": "symbol_mismatch",
+      "expected_source": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "marker_without_market_anchor",
+      "records": [
+        {
+          "source": [
+            0,
+            1
+          ],
+          "session_order": 0,
+          "recv_ns": "1700000002000000000",
+          "message": {
+            "_meta": "connected"
+          }
+        }
+      ],
+      "expected_error": "unanchored_session",
+      "expected_source": [
+        0,
+        1
+      ]
+    }
+  ]
+}
