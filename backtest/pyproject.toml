@@ -11,6 +11,9 @@ requires-python = ">=3.11"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.setuptools.packages.find]
+include = ["backtester*"]
+
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",

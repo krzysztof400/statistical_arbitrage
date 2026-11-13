@@ -2,7 +2,10 @@
 
 Deterministic Python primitives for replaying Bybit USDT linear-perpetual order-book data and testing research strategies.
 
-The project uses exchange timestamps (`cts` for order-book updates and `T` for trades). Recorder receive time (`recv_ns`) is retained as metadata and is not used as the simulation clock.
+The target time/scale/ordering rules and shared fixtures are defined in
+[`../docs/contracts.md`](../docs/contracts.md). The current parser still copies
+exchange milliseconds without conversion and uses receive time for markers;
+B01 will bring it into conformance. See [known gaps](../docs/status.md).
 
 ## Status
 
@@ -28,11 +31,14 @@ Python 3.11+ and `uv` are required.
 
 ```bash
 cd backtest
-uv sync --dev
-uv run pytest -q
+uv sync --locked --dev
+uv run --locked pytest -q
 ```
 
-The current test suite covers parsing, book gaps, taker execution, accounting, latency delivery, fill models, event merging, exchange validation, and look-ahead protection.
+After syncing, `./.venv/bin/python -m pytest -q` also works offline. For a fresh
+environment check and tool versions, see the [setup baseline](../docs/setup-baseline.md).
+The suite covers current primitives and shared-fixture consistency; it does not
+yet establish B01/B02 conformance. Package discovery includes only `backtester*`.
 
 ## Input format
 
@@ -68,7 +74,9 @@ for event in iter_merged_events(paths, instruments):
     process(event)
 ```
 
-A delta is accepted only after a valid snapshot and only when its update ID is exactly one greater than the previous update ID. After a gap or disconnect, the book remains invalid until a fresh snapshot arrives.
+The current implementation requires `u == previous_u + 1`. This is an existing
+limitation, not a verified exchange guarantee; B01 must implement the continuity
+policy in the shared contract. After invalidation, a fresh snapshot is required.
 
 ## Minimal research strategy
 
