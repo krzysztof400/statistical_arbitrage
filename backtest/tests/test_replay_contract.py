@@ -139,7 +139,7 @@ def test_invalid_trades(change):
 
 def test_unknown_schema_and_clipped_session_requirements():
     with pytest.raises(ValueError, match='schema_version'):
-        normalize_records([], instruments(), schema_version=2)
+        normalize_records([], instruments(), schema_version=999)
     with pytest.raises(NormalizationError, match='missing_initial_session'):
         normalize_records([book_record()], instruments())
 

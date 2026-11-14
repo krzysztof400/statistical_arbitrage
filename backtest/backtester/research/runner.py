@@ -8,7 +8,9 @@ from ..core.latency import LatencySampler, LatencySpec, OrderedLatencyChannel
 from ..data.books import LocalBook
 from ..data.reader import checked_replay
 from ..data.parser import Instrument, checked_integer
-from ..data.models import BookUpdate, NormalizedEvent, Trade
+from ..data.models import BookUpdate, NormalizedEvent, Trade, Ticker
+from ..core.risk import MarginConfig, MarginRisk
+from ..core.valuation import FundingConfig, MarkPolicy, MarketValuation
 from .strategy import BookView, Gateway, Strategy, StrategyContext
 
 
@@ -19,6 +21,10 @@ class RunResult:
     delivered_events: tuple[tuple[int, str], ...]
     order_updates: tuple = ()
     status: str = "COMPLETED"
+    warnings: tuple[str, ...] = ()
+    funding_payments: tuple = ()
+    fill_model: str = "trade_through"
+    funding_mode: str = "ignore"
 
 
 @dataclass(slots=True)
@@ -53,6 +59,10 @@ class BacktestRunner:
         instruments: dict[str, Instrument] | None = None,
         rate_limiter: RateLimiter | None = None,
         end_time_ns: int | None = None, max_events: int = 1_000_000,
+        fill_model: str = "trade_through", queue_pessimism=1,
+        cancellation_rule: str = "behind_us",
+        mark_policy: MarkPolicy = MarkPolicy(), funding: FundingConfig = FundingConfig(),
+        margin: MarginConfig | None = None,
     ) -> None:
         self.strategy = strategy_factory()
         if account is None and instruments is None:
@@ -62,7 +72,11 @@ class BacktestRunner:
         self.account = account if account is not None else LinearAccount(instruments=instruments)
         self.exchange_books: dict[str, LocalBook] = {}
         self.exchange = OrderExchange(self.exchange_books, OrderValidator(dict(self.account.instruments)),
-                                      self.account, rate_limiter=rate_limiter)
+                                      self.account, rate_limiter=rate_limiter, fill_model=fill_model,
+                                      queue_pessimism=queue_pessimism, cancellation_rule=cancellation_rule)
+        self.mark_policy, self.funding_config = mark_policy, funding
+        self.risk = MarginRisk(self.account, self.exchange_books, margin) if margin else None
+        self.exchange.risk = self.risk
         self.matcher = self.exchange.matcher
         self.strategy_books: dict[str, BookView] = {}
         self.events = EventQueue()
@@ -102,6 +116,8 @@ class BacktestRunner:
         for event in inputs:
             if event.time_ns <= self.end_time_ns:
                 self.events.push(event.time_ns, "market", event)
+        self.valuation = MarketValuation(self.account, self.exchange_books, self.mark_policy,
+                                         self.funding_config, self.events.push, self.end_time_ns)
         context = StrategyContext(_Gateway(self))
         self.strategy.on_start(context)
         processed = 0
@@ -113,7 +129,11 @@ class BacktestRunner:
                 self._feedback(self.exchange.close(self.now_ns))
                 continue
             event = self.events.pop()
+            if self.status == "LIQUIDATED" and event.kind != "feedback":
+                continue
             self.now_ns = event.time_ns
+            if self.status != "LIQUIDATED":
+                self.valuation.refresh(self.now_ns)
             processed += 1
             if processed > self.max_events:
                 raise RuntimeError("simulation event budget exceeded (possible zero-time loop)")
@@ -136,9 +156,23 @@ class BacktestRunner:
                 self._feedback(self.exchange.amend(order_id, self.now_ns, quantity=quantity, price=price))
             elif event.kind == "timer":
                 self.strategy.on_timer(event.payload)
+            elif event.kind == "funding":
+                self.valuation.pay(event.payload, self.now_ns)
+            elif event.kind == "valuation":
+                pass
+            if self.risk and self.status != "LIQUIDATED" and self.risk.liquidated():
+                self.status = "LIQUIDATED"
+                self._closing = True
+                self._feedback(self.exchange.close(self.now_ns, "liquidated"))
+        if self.status != "LIQUIDATED":
+            self.valuation.refresh(self.now_ns)
+        if self.funding_config.mode == "ticker" and not self.valuation.payments:
+            self.valuation.warn("TICKER FUNDING: no payments observed; verify ticker/schedule coverage")
         self.strategy.on_end(context)
         return RunResult(tuple(self._fills), self.account.snapshot(), tuple(self._delivered),
-                         tuple(self._updates), self.status)
+                         tuple(self._updates), self.status, tuple(self.valuation.warnings),
+                         tuple(self.valuation.payments), self.exchange.fill_model.name,
+                         self.funding_config.mode)
 
     def _feedback(self, updates: tuple) -> None:
         for update in updates:
@@ -153,22 +187,33 @@ class BacktestRunner:
             for book in self.exchange_books.values():
                 book.invalidate(event.kind + " marker")
                 self.matcher.reset_shadow(book.symbol)
+                self.exchange.invalidate(book.symbol)
                 self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
+            self.valuation.disconnect(self.now_ns)
+            return
+        if event.kind == "ticker":
+            self.valuation.ticker(event.payload, self.now_ns)
             return
         if event.kind == "book":
             update = event.payload
             assert isinstance(update, BookUpdate)
             book = self.exchange_books.setdefault(update.symbol, LocalBook(update.symbol))
             was_valid = book.valid
+            old_bids, old_asks = dict(book.bids), dict(book.asks)
             applied = book.apply(update)
             if update.is_snapshot or not book.valid:
                 self.matcher.reset_shadow(update.symbol)
             elif applied:
                 self.matcher.reset_levels(update.symbol, update.bids, update.asks)
             if applied or was_valid != book.valid:
+                self.valuation.book(update.symbol, self.now_ns)
+                if self.risk and self.risk.liquidated():
+                    return
+                self._feedback(self.exchange.on_book(update, old_bids, old_asks, self.now_ns))
                 self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
             return
         if event.kind == "trade" and isinstance(event.payload, Trade):
+            self._feedback(self.exchange.on_trade(event.payload, self.now_ns))
             self.events.push(self.md_channel.arrival(event.time_ns), "deliver", event.payload)
 
     def _deliver(self, payload: object) -> None:

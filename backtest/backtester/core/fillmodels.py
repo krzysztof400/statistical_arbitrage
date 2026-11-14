@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 from .matching import Fill, Order, Side
@@ -12,7 +13,7 @@ FillModelName = Literal["optimistic", "trade_through", "queue"]
 class RestingOrder:
     order: Order
     remaining: int
-    queue_ahead: int = 0
+    queue_ahead: Fraction = Fraction(0)
 
 
 class MakerFillModel:
@@ -59,18 +60,22 @@ class QueueFillModel(MakerFillModel):
     name: FillModelName = "queue"
 
     def __init__(self, queue_pessimism: float = 1.0) -> None:
-        if queue_pessimism < 0:
+        self.queue_pessimism = Fraction(str(queue_pessimism))
+        if self.queue_pessimism < 0:
             raise ValueError("queue_pessimism must be non-negative")
-        self.queue_pessimism = queue_pessimism
 
     def on_trade(self, order: RestingOrder, trade_side: Side, price: int, quantity: int) -> tuple[Fill, ...]:
         limit = order.order.price
         if limit is None or order.remaining <= 0 or price != limit:
             return ()
-        if order.queue_ahead > 0:
-            order.queue_ahead = max(0, order.queue_ahead - quantity)
+        if (order.order.side == "Buy" and trade_side != "Sell" or
+                order.order.side == "Sell" and trade_side != "Buy"):
             return ()
-        quantity = min(quantity, order.remaining)
+        excess = max(Fraction(0), quantity - order.queue_ahead)
+        order.queue_ahead = max(Fraction(0), order.queue_ahead - quantity)
+        quantity = min(excess.numerator // excess.denominator, order.remaining)
+        if not quantity:
+            return ()
         order.remaining -= quantity
         return (Fill(order.order.order_id, order.order.symbol, order.order.side, limit, quantity, "maker"),)
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ..core.matching import Fill, Order
+from ..core.lifecycle import CommandReject, OrderUpdate
 from ..data.books import LocalBook
 from ..data.models import Trade
 
@@ -52,7 +53,7 @@ class Strategy(Protocol):
 
     def on_trade(self, trade: Trade) -> None: ...
 
-    def on_order_update(self, order: Order) -> None: ...
+    def on_order_update(self, order: OrderUpdate | CommandReject) -> None: ...
 
     def on_fill(self, fill: Fill) -> None: ...
 

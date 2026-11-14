@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
 
-from .models import BookUpdate, NormalizedEvent, Trade
+from .models import BookUpdate, NormalizedEvent, Trade, Ticker
 from .parser import Instrument, NormalizationError, checked_integer, parse_record
 
 
@@ -51,7 +51,7 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
     copies must already map to the same logical source coordinate and session.
     Otherwise recorder order defines sessions; clipped input requires initial_session.
     """
-    if type(schema_version) is not int or schema_version != 1:
+    if type(schema_version) is not int or schema_version not in (1, 2):
         raise ValueError("unsupported schema_version")
     diag = diagnostics if diagnostics is not None else ReplayDiagnostics()
     if sessions is not None and (not sessions or len(set(sessions)) != len(sessions)
@@ -73,11 +73,11 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
             if (record.recv_ns, record.message, record.session_order) != (old.recv_ns, old.message, old.session_order):
                 raise NormalizationError("conflicting_duplicate", source)
             # Parse copies too, but do not reconstruct an extra connection boundary.
-            diag.duplicates += len(parse_record(record.recv_ns, record.message, instruments))
+            diag.duplicates += len(parse_record(record.recv_ns, record.message, instruments, schema_version=schema_version))
             continue
         logical[source] = record
         try:
-            events = parse_record(record.recv_ns, record.message, instruments, source[1] - 1)
+            events = parse_record(record.recv_ns, record.message, instruments, source[1] - 1, schema_version=schema_version)
         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
             raise NormalizationError(getattr(exc, "code", "malformed_message"), source, str(exc)) from exc
         if not events:
@@ -136,6 +136,8 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
                         payload.update_id, payload.sequence, payload.is_snapshot)
         elif isinstance(payload, Trade):
             identity = (event.session_id, payload.symbol, payload.trade_id)
+        elif isinstance(payload, Ticker):
+            identity = (event.session_id, "ticker", payload.symbol, payload.sequence, payload.is_snapshot)
         else:
             identity = (event.session_id, event.kind)
         economic = (event.time_ns, event.payload)
@@ -181,7 +183,7 @@ def iter_events(path: str | Path, instruments: dict[str, Instrument], **kwargs) 
 def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instrument], *,
                        sessions: Sequence[str] | None = None, initial_session: str | None = None,
                        source_mapping: Mapping[tuple[int, int], tuple[int, int, int]] | None = None,
-                       diagnostics: ReplayDiagnostics | None = None) -> Iterator[NormalizedEvent]:
+                       diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1) -> Iterator[NormalizedEvent]:
     """Paths are manifest order. Mapping values are logical file, line, session."""
     records = []
     for file_order, path in enumerate(paths):
@@ -194,7 +196,7 @@ def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instr
             else:
                 records.append(RawRecord(recv, message, (file_order, line)))
     yield from normalize_records(records, instruments, sessions=sessions,
-                                 initial_session=initial_session, diagnostics=diagnostics)
+                                 initial_session=initial_session, diagnostics=diagnostics, schema_version=schema_version)
 
 
 def checked_replay(events: Iterable[NormalizedEvent]) -> Iterator[NormalizedEvent]:

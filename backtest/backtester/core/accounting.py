@@ -139,10 +139,10 @@ class LinearAccount:
             state.basis = Fraction(0)
         state.fees += notional * fee_bps / 10000
 
-    def apply_funding(self, rate: Decimal | str, mark_price: Fraction | int, *, symbol: str | None = None) -> Fraction:
+    def apply_funding(self, rate: Decimal | str | Fraction, mark_price: Fraction | int, *, symbol: str | None = None) -> Fraction:
         symbol = self._symbol(symbol)
         mark = self._mark_value(mark_price)
-        rate_value = exact_decimal(rate)
+        rate_value = rate if isinstance(rate, Fraction) else exact_decimal(rate)
         state = self._positions[symbol]
         payment = -state.lots * mark * self.instruments[symbol].scale * rate_value
         state.funding += payment

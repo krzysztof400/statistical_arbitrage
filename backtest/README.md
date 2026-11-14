@@ -17,13 +17,14 @@ Implemented:
 - Stable virtual event queue and seeded latency distributions
 - Taker matching for market, limit, IOC, FOK, and post-only orders
 - Shadow consumption between recorded book updates
-- Explicit optimistic, trade-through, and queue maker fill models
+- Integrated optimistic, trade-through, and queue maker fills with price/arrival allocation
 - Exact per-symbol scaled USDT positions, rational cost basis, PnL, funding and fees
+- Ticker schema v2, automatic fresh marks, configured funding schedules and optional margin/liquidation
 - Instrument validation, token-bucket rate limits, and an integrated taker exchange
 - Validated delayed research runner with immutable order states, ack/fill latency,
   timers, cancel/amend, resting remainders and end-of-data cancellation
 
-Not yet implemented from `plan.md`: normalized Parquet caching, full margin/liquidation handling, output metrics/artifacts, sweep and walk-forward runners, and Bybit-compatible REST/WebSocket server mode.
+Not yet implemented from `plan.md`: normalized Parquet caching, output metrics/artifacts, sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
 
 ## Setup
 
@@ -38,7 +39,7 @@ uv run --locked pytest -q
 After syncing, `./.venv/bin/python -m pytest -q` also works offline. For a fresh
 environment check and tool versions, see the [setup baseline](../docs/setup-baseline.md).
 The suite covers current primitives and runtime B01 replay/book conformance
-and B02 exact accounting against shared golden fixtures, plus B03 lifecycle tests. Package discovery includes only `backtester*`.
+and B02 exact accounting against shared golden fixtures, plus B03 lifecycle and B04 maker/valuation/risk fixtures. Package discovery includes only `backtester*`.
 
 ## Input format
 
@@ -165,8 +166,7 @@ symbol; positions in different assets are never added together.
 
 Amounts and average entry remain exact rational values throughout accumulation.
 `format_usdt` applies half-even rounding to eight decimals only for display.
-Automatic mark selection/staleness, ticker funding and margin/liquidation remain
-B04 work. The runner uses `OrderExchange`, the validated lifecycle over `TakerExchange`.
+The runner uses `OrderExchange`, the validated lifecycle over `TakerExchange`.
 `on_order_update` receives immutable `OrderUpdate` (or `CommandReject` for unknown
 IDs). Accepted acknowledgements precede fills and final updates on one ordered
 `ack_latency` channel. `gateway.cancel_order(id)`,
@@ -178,6 +178,66 @@ Timers stop at `end_time_ns` (default last input time); caused commands/feedback
 drain afterward. The single-use runner limits processed events with `max_events`.
 End-of-data cancellation callbacks and `on_end` cannot submit new commands.
 These internal policies do not claim wire compatibility or exchange risk parity.
+
+## Maker, valuation and margin policies
+
+`BacktestRunner(fill_model="trade_through")` defaults to strict trade-through.
+`optimistic` fills full resting size when the opposite best reaches the limit.
+`queue` initializes external queue ahead from visible size times exact
+`queue_pessimism` (default 1). Opposite-aggressor trade volume first depletes queue,
+then excess fills in the same print. Own orders share print volume once, in price
+and arrival order. Amending loses arrival priority. Fractional queue estimates
+are exact; sub-lot executable excess is discarded conservatively per print.
+
+Queue cancellation rules are `behind_us` (default), `ahead_of_us`, or
+`proportional` (deterministic floored proportional attribution). Reductions subtract
+prints observed since the prior level update before attributing cancellations.
+Snapshots rebuild queue estimates. All models block fills against invalid books.
+
+```python
+from backtester.core import FundingConfig, MarginConfig, MarkPolicy
+
+# Pass schema_version=2 to iter_events/iter_merged_events/parse_record to enable
+# ticker events; v1 remains the default and ignores tickers.
+events = iter_merged_events(paths, instruments, initial_session="clipped-0", schema_version=2)
+runner = BacktestRunner(
+    BuyAtAsk, account=account,
+    fill_model="queue", queue_pessimism="1.25", cancellation_rule="behind_us",
+    mark_policy=MarkPolicy(max_age_ns=60_000_000_000, fallback_to_mid=True),
+    funding=FundingConfig(mode="ticker"),
+    margin=MarginConfig(leverage="5", maintenance_rate="0.005"),
+)
+result = runner.run(events)
+print(result.status, result.warnings, result.funding_payments)
+```
+
+These numbers illustrate simulator settings, not exchange limits or recommendations.
+Ticker schema v2 uses message `ts` milliseconds converted to ns; same-time ordering
+is trade, book, ticker, disconnect. Ticker mark ticks can be rational. Snapshot
+clears ticker fields; missing delta fields retain their values and last explicit
+field timestamps. Disconnect clears ticker state. Freshness is inclusive through
+`max_age_ns` (default 60 seconds, a simulator choice); expiry also runs without
+new market input. Prefer fresh ticker mark, then fresh valid book midpoint if
+configured, then `None`. Unmarked exposure leaves equity unavailable.
+
+Funding modes: `ignore` (default, warning), `ticker` (recorded `nextFundingTime`,
+latest rate and fresh ticker mark/rate), or `constant` (explicit decimal
+`constant_rate` and `times_ns={symbol: (absolute_ns, ...)}`). Constant funding uses
+the selected fresh mark. No schedule is inferred. Stale/missing funding sources
+skip payment with a warning; duplicate times pay once and changed future schedules
+are fenced. Inspect `result.warnings` for missing coverage or excluded funding.
+See official [ticker fields](https://bybit-exchange.github.io/docs/v5/websocket/public/ticker).
+
+Margin is disabled unless `MarginConfig` is supplied. The simplified cross-
+portfolio check uses exact marked gross exposure / leverage plus resting-order,
+fee and adverse execution-price reserves. Market orders reserve at the worst
+recorded opposite level. Closing exposure is permitted; missing valuation blocks
+new risk. Maker fills and amendments recheck funds. Strict equity < gross marked
+notional * maintenance_rate stops at `LIQUIDATED`, cancels live orders and drains
+feedback while preserving the breach valuation. No forced liquidation fills,
+liquidation fees, exchange risk tiers or exchange market-order slippage caps are
+modeled. The selected fill model, funding mode, warnings and payments are retained
+in `RunResult`; persistent report headers/artifacts remain R01 work.
 
 ## Package layout
 

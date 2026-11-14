@@ -6,7 +6,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Iterator
 
-from .models import BookUpdate, NormalizedEvent, Trade
+from .models import BookUpdate, NormalizedEvent, Trade, Ticker
 
 INT64_MAX = 2**63 - 1
 
@@ -123,13 +123,15 @@ def _timestamp(data: dict, field: str) -> int:
 
 
 def parse_message(recv_ns: int, message: str | bytes, instruments: dict[str, Instrument],
-                  ordinal: int) -> Iterator[NormalizedEvent]:
+                  ordinal: int, *, schema_version: int = 1) -> Iterator[NormalizedEvent]:
     # Materialize the complete record before exposing even its first trade.
-    yield from parse_record(recv_ns, message, instruments, ordinal)
+    yield from parse_record(recv_ns, message, instruments, ordinal, schema_version=schema_version)
 
 
 def parse_record(recv_ns: int, message: str | bytes, instruments: dict[str, Instrument],
-                 ordinal: int = 0) -> tuple[NormalizedEvent, ...]:
+                 ordinal: int = 0, *, schema_version: int = 1) -> tuple[NormalizedEvent, ...]:
+    if type(schema_version) is not int or schema_version not in (1, 2):
+        raise ValueError("unsupported schema_version")
     checked_integer(recv_ns, label="recv_ns")
     raw = json.loads(message)
     if not isinstance(raw, dict):
@@ -140,6 +142,27 @@ def parse_record(recv_ns: int, message: str | bytes, instruments: dict[str, Inst
     topic = raw.get("topic", "")
     if not isinstance(topic, str):
         return ()
+    if topic.startswith("tickers.") and schema_version == 2:
+        data = raw.get("data")
+        if len(topic.split(".")) != 2 or not isinstance(data, dict) or raw.get("type") not in ("snapshot", "delta"):
+            raise ValueError("invalid ticker topic/type/data")
+        symbol = data.get("symbol")
+        if symbol != topic.split(".")[-1] or symbol not in instruments or instruments[symbol].symbol != symbol:
+            raise NormalizationError("symbol_mismatch")
+        inst = instruments[symbol]
+        mark = exact_decimal(data["markPrice"]) / Fraction(inst.tick_size) if "markPrice" in data else None
+        if mark is not None and not 0 < mark <= INT64_MAX:
+            raise ValueError("invalid ticker mark")
+        rate = exact_decimal(data["fundingRate"]) if "fundingRate" in data else None
+        funding = data.get("nextFundingTime")
+        if "nextFundingTime" in data:
+            if not isinstance(funding, str) or not funding.isdecimal():
+                raise ValueError("invalid nextFundingTime")
+            funding = _timestamp({"funding": int(funding)}, "funding")
+        time = _timestamp(raw, "ts")
+        ticker = Ticker(symbol, checked_integer(raw.get("cs"), label="cs"),
+                        raw["type"] == "snapshot", mark, rate, funding)
+        return (NormalizedEvent(recv_ns, time, "ticker", ordinal, ticker, "ts"),)
     if topic.startswith("orderbook."):
         if len(topic.split(".")) != 3 or raw.get("type") not in ("snapshot", "delta"):
             raise ValueError("invalid orderbook topic/type")

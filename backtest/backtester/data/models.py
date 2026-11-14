@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
-EventKind = Literal["book", "trade", "connected", "disconnected"]
+EventKind = Literal["book", "trade", "connected", "disconnected", "ticker"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,12 +30,22 @@ class Trade:
 
 
 @dataclass(frozen=True, slots=True)
+class Ticker:
+    symbol: str
+    sequence: int
+    is_snapshot: bool
+    mark_price: Fraction | None = None
+    funding_rate: Fraction | None = None
+    next_funding_ns: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class NormalizedEvent:
     recv_ns: int
     time_ns: int
     kind: EventKind
     ordinal: int
-    payload: BookUpdate | Trade | None = None
+    payload: BookUpdate | Trade | Ticker | None = None
     time_source: str = ""
     session_order: int = 0
     session_id: str = "s0"
@@ -44,6 +55,6 @@ class NormalizedEvent:
 
     @property
     def key(self) -> tuple[int, int, int, int, int, int]:
-        priority = {"connected": 0, "trade": 1, "book": 2, "disconnected": 3}
+        priority = {"connected": 0, "trade": 1, "book": 2, "ticker": 3, "disconnected": 4}
         return (self.time_ns, self.session_order, priority[self.kind],
                 self.file_order, self.line_no, self.item_index)

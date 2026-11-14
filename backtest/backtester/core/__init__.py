@@ -7,6 +7,8 @@ from .fillmodels import create_fill_model
 from .latency import LatencySampler, LatencySpec, OrderedLatencyChannel
 from .lifecycle import CommandReject, OrderExchange, OrderUpdate
 from .matching import Fill, MatchResult, Order, TakerMatcher
+from .risk import MarginConfig
+from .valuation import FundingConfig, MarkPolicy
 from .ratelimit import RateLimiter, TokenBucket
 from .validation import OrderValidator, ValidationResult
 
@@ -24,6 +26,9 @@ __all__ = [
     "LinearAccount",
     "MatchResult",
     "Order",
+    "MarginConfig",
+    "FundingConfig",
+    "MarkPolicy",
     "OrderExchange",
     "OrderUpdate",
     "CommandReject",

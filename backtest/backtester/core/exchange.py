@@ -38,8 +38,11 @@ class TakerExchange:
         self.rate_limiter = rate_limiter
         self.matcher = matcher or TakerMatcher()
 
-    def submit(self, order: Order, now_ns: int) -> ExchangeResult:
-        if self.rate_limiter is not None and not self.rate_limiter.allow("order", now_ns):
+    def risk_reason(self, order: Order, *, exclude: str | None = None) -> str | None:
+        return None
+
+    def submit(self, order: Order, now_ns: int, *, charge_rate: bool = True) -> ExchangeResult:
+        if charge_rate and self.rate_limiter is not None and not self.rate_limiter.allow("order", now_ns):
             return ExchangeResult(False, ret_code=10006, ret_msg="Too many visits")
         validation = self.validator.validate(order)
         if not validation.accepted:
@@ -58,6 +61,9 @@ class TakerExchange:
         if order.reduce_only and (not (position > 0 and order.side == "Sell" or position < 0 and order.side == "Buy")
                                   or order.quantity > abs(position)):
             return ExchangeResult(False, ret_msg="reduce-only exceeds position")
+        reason = self.risk_reason(order)
+        if reason:
+            return ExchangeResult(False, ret_msg=reason)
         result: MatchResult = self.matcher.execute(order, book)
         if result.rejected:
             return ExchangeResult(False, result.fills, result.remaining, 10001, result.reason)
