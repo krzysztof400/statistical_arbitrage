@@ -59,6 +59,15 @@ From `backtest/`, run:
 ```
 
 These tests check fixture types, source references, times/scales, total ordering
-and independent accounting identities. They do **not** run the existing parser,
-book or account against these targets. B01/B02/E01 must add conformance adapters;
-passing fixture validation alone does not complete those roadmap gates.
+and independent accounting identities. Run the complete Python suite for actual
+runtime conformance as well:
+
+```sh
+./.venv/bin/python -m pytest -q
+```
+
+`test_replay_contract.py` builds gzip inputs with explicit overlap/session mappings
+and compares all normalized fields, book observations and rejection codes through
+the production reader/parser/books. `test_accounting_contract.py` executes every
+action through the portfolio and compares exact checkpoint/position/totals, fees
+and display rounding. C++ runtime conformance remains E01 work.

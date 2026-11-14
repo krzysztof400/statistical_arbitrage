@@ -1,6 +1,6 @@
 """Deterministic simulation core primitives."""
 
-from .accounting import AccountSnapshot, LinearAccount
+from .accounting import AccountSnapshot, LinearAccount, PortfolioSnapshot, format_usdt
 from .events import Event, EventQueue, VirtualClock
 from .exchange import ExchangeResult, TakerExchange
 from .fillmodels import create_fill_model
@@ -11,6 +11,8 @@ from .validation import OrderValidator, ValidationResult
 
 __all__ = [
     "AccountSnapshot",
+    "PortfolioSnapshot",
+    "format_usdt",
     "Event",
     "EventQueue",
     "ExchangeResult",

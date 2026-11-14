@@ -7,6 +7,7 @@ from ..core import EventQueue, LinearAccount, Order, TakerMatcher
 from ..core.latency import LatencySampler, LatencySpec, OrderedLatencyChannel
 from ..data.books import LocalBook
 from ..data.reader import checked_replay
+from ..data.parser import Instrument
 from ..data.models import BookUpdate, NormalizedEvent, Trade
 from .strategy import BookView, Gateway, Strategy, StrategyContext
 
@@ -40,9 +41,14 @@ class BacktestRunner:
         order_latency: LatencySpec = LatencySpec(),
         seed: int = 0,
         account: LinearAccount | None = None,
+        instruments: dict[str, Instrument] | None = None,
     ) -> None:
         self.strategy = strategy_factory()
-        self.account = account or LinearAccount()
+        if account is None and instruments is None:
+            raise ValueError("runner requires account or instrument metadata")
+        if account is not None and instruments is not None and dict(account.instruments) != instruments:
+            raise ValueError("runner/account instrument metadata disagree")
+        self.account = account if account is not None else LinearAccount(instruments=instruments)
         self.matcher = TakerMatcher()
         self.exchange_books: dict[str, LocalBook] = {}
         self.strategy_books: dict[str, BookView] = {}

@@ -1,6 +1,7 @@
-"""Validate shared golden data, independently of nonconforming runtime primitives.
+"""Independent consistency checks for shared golden data.
 
-Actual parser/book/portfolio conformance belongs to B01/B02 and C++ E01.
+Runtime conformance lives in test_replay_contract and test_accounting_contract;
+C++ runtime conformance remains E01 work.
 """
 from decimal import Decimal, ROUND_HALF_EVEN
 from fractions import Fraction

@@ -30,6 +30,8 @@ class TakerExchange:
         rate_limiter: RateLimiter | None = None,
         matcher: TakerMatcher | None = None,
     ) -> None:
+        if dict(account.instruments) != validator.instruments:
+            raise ValueError("exchange/account instrument metadata disagree")
         self.books = books
         self.validator = validator
         self.account = account

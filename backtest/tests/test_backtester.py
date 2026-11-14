@@ -54,18 +54,18 @@ def test_local_book_requires_snapshot_after_gap_and_recovers() -> None:
     assert len(book.gaps) == 1
 
 
-def test_taker_walks_ask_and_accounting_is_integer_based() -> None:
+def test_taker_walks_ask_and_accounting_uses_instrument_scales() -> None:
     book = LocalBook("BTCUSDT")
     assert book.apply(book_event().payload)
     result = TakerMatcher().execute(Order("o1", "BTCUSDT", "Buy", 2500, "Market"), book)
     assert [(fill.price, fill.quantity) for fill in result.fills] == [(201, 2500)]
-    account = LinearAccount("1000", taker_bps="10")
+    account = LinearAccount("1000", instruments={"BTCUSDT": instrument()}, taker_bps="10")
     account.apply_fill(result.fills[0])
     account.mark(202)
     snapshot = account.snapshot()
     assert snapshot.position == 2500
     assert snapshot.realized_pnl == Decimal("0")
-    assert snapshot.fees == Decimal("502.5")
+    assert snapshot.fees == Decimal("0.25125")
 
 
 def test_event_queue_is_stable_for_equal_timestamps() -> None:
@@ -102,7 +102,7 @@ def test_runner_delivers_book_before_strategy_order_arrival() -> None:
             pass
 
     strategy = BuyOnce()
-    result = BacktestRunner(lambda: strategy).run([book_event()])
+    result = BacktestRunner(lambda: strategy, instruments={"BTCUSDT": instrument()}).run([book_event()])
     assert len(result.fills) == 1
     assert result.fills[0].price == 201
 
@@ -134,7 +134,7 @@ def test_runner_does_not_leak_newer_exchange_book_state() -> None:
         message("orderbook.50.BTCUSDT", {"s": "BTCUSDT", "u": 2, "seq": 2, "b": [], "a": [["100.5", "0"], ["101.0", "3.000"]]}, kind="delta", cts=101),
         {"BTCUSDT": instrument()},
     )[0]
-    BacktestRunner(lambda: Observer(), market_data_latency=LatencySpec(value_ns=10)).run([book_event(), later])
+    BacktestRunner(lambda: Observer(), instruments={"BTCUSDT": instrument()}, market_data_latency=LatencySpec(value_ns=10)).run([book_event(), later])
     assert seen == [201, 202]
 
 
@@ -160,7 +160,7 @@ def test_runner_invalidates_books_on_disconnect_marker() -> None:
 
     from backtester.data.models import NormalizedEvent
 
-    runner = BacktestRunner(lambda: Observer())
+    runner = BacktestRunner(lambda: Observer(), instruments={"BTCUSDT": instrument()})
     result = runner.run(
         [book_event(), NormalizedEvent(2, 101_000_000, "disconnected", 1)]
     )
@@ -191,7 +191,7 @@ def test_merged_reader_deduplicates_overlapping_gzip_records(tmp_path) -> None:
 def test_exchange_validates_then_accounts_accepted_order() -> None:
     book = LocalBook("BTCUSDT")
     assert book.apply(book_event().payload)
-    account = LinearAccount("1000")
+    account = LinearAccount("1000", instruments={"BTCUSDT": instrument()})
     exchange = TakerExchange({"BTCUSDT": book}, OrderValidator({"BTCUSDT": instrument()}), account)
     result = exchange.submit(Order("o1", "BTCUSDT", "Buy", 1, "Market"), 100)
     assert result.accepted
@@ -199,11 +199,11 @@ def test_exchange_validates_then_accounts_accepted_order() -> None:
 
 
 def test_accounting_resets_entry_on_position_reversal_and_uses_maker_fee() -> None:
-    account = LinearAccount("0", maker_bps="1", taker_bps="10")
+    account = LinearAccount("0", instruments={"BTCUSDT": instrument()}, maker_bps="1", taker_bps="10")
     from backtester.core.matching import Fill
 
     account.apply_fill(Fill("sell", "BTCUSDT", "Sell", 100, 2))
     account.apply_fill(Fill("buy", "BTCUSDT", "Buy", 90, 3, "maker"))
     assert account.position == 1
     assert account.average_entry == 90
-    assert account.fees == Decimal("0.227")
+    assert account.fees == Decimal("0.0001135")

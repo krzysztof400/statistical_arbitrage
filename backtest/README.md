@@ -18,7 +18,7 @@ Implemented:
 - Taker matching for market, limit, IOC, FOK, and post-only orders
 - Shadow consumption between recorded book updates
 - Explicit optimistic, trade-through, and queue maker fill models
-- Linear position, PnL, funding, and maker/taker fee accounting
+- Exact per-symbol scaled USDT positions, rational cost basis, PnL, funding and fees
 - Instrument validation, token-bucket rate limits, and an integrated taker exchange
 - Minimal delayed-book in-process research runner
 
@@ -37,7 +37,7 @@ uv run --locked pytest -q
 After syncing, `./.venv/bin/python -m pytest -q` also works offline. For a fresh
 environment check and tool versions, see the [setup baseline](../docs/setup-baseline.md).
 The suite covers current primitives and runtime B01 replay/book conformance
-against shared golden fixtures. B02 accounting conformance is the next gate. Package discovery includes only `backtester*`.
+and B02 exact accounting against shared golden fixtures. Package discovery includes only `backtester*`.
 
 ## Input format
 
@@ -124,6 +124,7 @@ class BuyAtAsk:
 
 result = BacktestRunner(
     BuyAtAsk,
+    instruments=instruments,
     market_data_latency=LatencySpec(distribution="constant", value_ns=0),
     order_latency=LatencySpec(distribution="constant", value_ns=0),
 ).run(events)
@@ -131,6 +132,41 @@ print(result.account)
 ```
 
 Latency presets are in [`configs/latency`](configs/latency). Their values are placeholders and must be replaced with measurements appropriate to the intended deployment.
+
+## Exact portfolio accounting
+
+Instrument metadata is required by `LinearAccount` and by `BacktestRunner` when
+no configured account is supplied. An exchange checks that its validator and
+account use identical metadata. Tick/lot integers alone do not specify USDT.
+
+```python
+from fractions import Fraction
+from backtester.core import Fill, LinearAccount, format_usdt
+
+account = LinearAccount("1000", instruments=instruments, maker_bps="-1", taker_bps="10")
+account.apply_fill(Fill("entry", "BTCUSDT", "Buy", 201, 2))
+account.mark(Fraction(403, 2), symbol="BTCUSDT")
+account.apply_funding("0.0001", Fraction(403, 2), symbol="BTCUSDT")
+position = account.snapshot("BTCUSDT")
+portfolio = account.snapshot()
+print(position.average_entry, position.basis)  # exact Fraction values
+print(format_usdt(portfolio.equity) if portfolio.equity is not None else "unmarked")
+```
+
+`portfolio.positions` contains immutable per-symbol snapshots. `initial_cash`
+stays separate from current `cash`; `equity = cash + unrealized_pnl`. Unmarked
+open exposure makes unrealized PnL and equity `None`. Flat positions require no
+mark. Fills immediately affect valuation at the current mark. Funding records
+cash flow at the supplied mark; it does not select a new valuation mark.
+Single-symbol accounts also support `account.position`, `account.average_entry`
+and omitted `symbol` for mark/funding calls. Multi-symbol callers must select a
+symbol; positions in different assets are never added together.
+
+Amounts and average entry remain exact rational values throughout accumulation.
+`format_usdt` applies half-even rounding to eight decimals only for display.
+Automatic mark selection/staleness, ticker funding and margin/liquidation remain
+B04 work. The research runner still bypasses the validated exchange path; B03
+owns that integration and the complete order lifecycle.
 
 ## Package layout
 
