@@ -5,6 +5,7 @@ from .events import Event, EventQueue, VirtualClock
 from .exchange import ExchangeResult, TakerExchange
 from .fillmodels import create_fill_model
 from .latency import LatencySampler, LatencySpec, OrderedLatencyChannel
+from .lifecycle import CommandReject, OrderExchange, OrderUpdate
 from .matching import Fill, MatchResult, Order, TakerMatcher
 from .ratelimit import RateLimiter, TokenBucket
 from .validation import OrderValidator, ValidationResult
@@ -23,6 +24,9 @@ __all__ = [
     "LinearAccount",
     "MatchResult",
     "Order",
+    "OrderExchange",
+    "OrderUpdate",
+    "CommandReject",
     "OrderedLatencyChannel",
     "OrderValidator",
     "RateLimiter",

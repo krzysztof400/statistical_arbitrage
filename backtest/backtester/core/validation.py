@@ -32,6 +32,8 @@ class OrderValidator:
             return ValidationResult(False, 10001, str(exc))
         if order.side not in ("Buy", "Sell"):
             return ValidationResult(False, 10001, "invalid side")
+        if order.order_type not in ("Limit", "Market", "IOC", "FOK", "PostOnly"):
+            return ValidationResult(False, 10001, "invalid order type")
         quantity = order.quantity * Fraction(instrument.qty_step)
         if quantity < Fraction(instrument.min_qty):
             return ValidationResult(False, 10001, "quantity is below minOrderQty")

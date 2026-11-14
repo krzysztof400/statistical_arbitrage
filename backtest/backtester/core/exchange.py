@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..data.books import LocalBook
 from .accounting import LinearAccount
@@ -47,6 +47,17 @@ class TakerExchange:
         book = self.books.get(order.symbol)
         if book is None:
             return ExchangeResult(False, ret_code=10001, ret_msg="unknown symbol")
+        if not book.valid:
+            return ExchangeResult(False, ret_msg="book is invalid")
+        if order.price is None:
+            reference = book.best_ask if order.side == "Buy" else book.best_bid
+            validation = self.validator.validate(replace(order, order_type="Limit", price=reference))
+            if not validation.accepted:
+                return ExchangeResult(False, ret_code=validation.ret_code, ret_msg=validation.ret_msg)
+        position = self.account.snapshot(order.symbol).position
+        if order.reduce_only and (not (position > 0 and order.side == "Sell" or position < 0 and order.side == "Buy")
+                                  or order.quantity > abs(position)):
+            return ExchangeResult(False, ret_msg="reduce-only exceeds position")
         result: MatchResult = self.matcher.execute(order, book)
         if result.rejected:
             return ExchangeResult(False, result.fills, result.remaining, 10001, result.reason)

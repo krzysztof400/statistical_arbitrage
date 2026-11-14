@@ -20,7 +20,8 @@ Implemented:
 - Explicit optimistic, trade-through, and queue maker fill models
 - Exact per-symbol scaled USDT positions, rational cost basis, PnL, funding and fees
 - Instrument validation, token-bucket rate limits, and an integrated taker exchange
-- Minimal delayed-book in-process research runner
+- Validated delayed research runner with immutable order states, ack/fill latency,
+  timers, cancel/amend, resting remainders and end-of-data cancellation
 
 Not yet implemented from `plan.md`: normalized Parquet caching, full margin/liquidation handling, output metrics/artifacts, sweep and walk-forward runners, and Bybit-compatible REST/WebSocket server mode.
 
@@ -37,7 +38,7 @@ uv run --locked pytest -q
 After syncing, `./.venv/bin/python -m pytest -q` also works offline. For a fresh
 environment check and tool versions, see the [setup baseline](../docs/setup-baseline.md).
 The suite covers current primitives and runtime B01 replay/book conformance
-and B02 exact accounting against shared golden fixtures. Package discovery includes only `backtester*`.
+and B02 exact accounting against shared golden fixtures, plus B03 lifecycle tests. Package discovery includes only `backtester*`.
 
 ## Input format
 
@@ -89,8 +90,8 @@ use the reader for session-aware replay.
 Both `u` and `seq` must increase on deltas. Nonconsecutive IDs are accepted by
 default; `LocalBook(..., continuity="strict_consecutive")` is an optional diagnostic.
 Invalidation clears executable levels and requires a fresh two-sided uncrossed
-snapshot. The research runner delivers immutable invalidations and resets shadow
-consumption on snapshots; per-level shadow resets remain B03 work.
+snapshot. The runner delivers immutable invalidations and resets shadow consumption on
+snapshots and invalidations, or only touched side/price levels on accepted deltas.
 
 ## Minimal research strategy
 
@@ -165,8 +166,18 @@ symbol; positions in different assets are never added together.
 Amounts and average entry remain exact rational values throughout accumulation.
 `format_usdt` applies half-even rounding to eight decimals only for display.
 Automatic mark selection/staleness, ticker funding and margin/liquidation remain
-B04 work. The research runner still bypasses the validated exchange path; B03
-owns that integration and the complete order lifecycle.
+B04 work. The runner uses `OrderExchange`, the validated lifecycle over `TakerExchange`.
+`on_order_update` receives immutable `OrderUpdate` (or `CommandReject` for unknown
+IDs). Accepted acknowledgements precede fills and final updates on one ordered
+`ack_latency` channel. `gateway.cancel_order(id)`,
+`amend_order(id, quantity=total, price=ticks)` and `set_timer(id, absolute_ns)`
+use virtual time. Amend replaces the remainder and loses queue priority; failure
+preserves the original. Market/IOC cancel unfilled quantities; FOK is atomic.
+Limit/PostOnly remainders rest until filled, cancelled or end-of-data.
+Timers stop at `end_time_ns` (default last input time); caused commands/feedback
+drain afterward. The single-use runner limits processed events with `max_events`.
+End-of-data cancellation callbacks and `on_end` cannot submit new commands.
+These internal policies do not claim wire compatibility or exchange risk parity.
 
 ## Package layout
 

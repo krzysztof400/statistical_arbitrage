@@ -58,6 +58,11 @@ class TakerMatcher:
             return
         self._shadow = {key: value for key, value in self._shadow.items() if key[0] != symbol}
 
+    def reset_levels(self, symbol: str, bids: tuple, asks: tuple) -> None:
+        for side, levels in (("Sell", bids), ("Buy", asks)):
+            for price, _ in levels:
+                self._shadow.pop((symbol, side, price), None)
+
     def execute(self, order: Order, book: LocalBook) -> MatchResult:
         if order.symbol != book.symbol:
             raise ValueError(f"order symbol {order.symbol} does not match book {book.symbol}")
@@ -65,6 +70,8 @@ class TakerMatcher:
             return MatchResult((), order.quantity, True, "book is invalid")
         if order.order_type == "PostOnly" and self._would_cross(order, book):
             return MatchResult((), order.quantity, True, "post-only order would cross")
+        if order.order_type == "PostOnly":
+            return MatchResult((), order.quantity)
         levels = self._levels(order, book)
         available = sum(self._available(order, price, size) for price, size in levels)
         if order.order_type == "FOK" and available < order.quantity:
