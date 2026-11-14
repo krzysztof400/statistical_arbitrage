@@ -23,7 +23,7 @@ def book_event(update_id: int = 1, *, cts: int = 100):
         1,
         message(
             "orderbook.50.BTCUSDT",
-            {"s": "BTCUSDT", "u": update_id, "b": [["100.0", "2.000"]], "a": [["100.5", "3.000"]]},
+            {"s": "BTCUSDT", "u": update_id, "seq": update_id, "b": [["100.0", "2.000"]], "a": [["100.5", "3.000"]]},
             kind="snapshot" if update_id == 1 else "delta",
             cts=cts,
         ),
@@ -44,7 +44,7 @@ def test_parser_normalizes_book_and_trade_batch() -> None:
 
 
 def test_local_book_requires_snapshot_after_gap_and_recovers() -> None:
-    book = LocalBook("BTCUSDT")
+    book = LocalBook("BTCUSDT", continuity="strict_consecutive")
     assert book.apply(book_event().payload)
     assert not book.apply(book_event(3).payload)
     assert not book.valid
@@ -131,7 +131,7 @@ def test_runner_does_not_leak_newer_exchange_book_state() -> None:
 
     later = parse_record(
         1,
-        message("orderbook.50.BTCUSDT", {"s": "BTCUSDT", "u": 2, "b": [], "a": [["100.5", "0"], ["101.0", "3.000"]]}, kind="delta", cts=101),
+        message("orderbook.50.BTCUSDT", {"s": "BTCUSDT", "u": 2, "seq": 2, "b": [], "a": [["100.5", "0"], ["101.0", "3.000"]]}, kind="delta", cts=101),
         {"BTCUSDT": instrument()},
     )[0]
     BacktestRunner(lambda: Observer(), market_data_latency=LatencySpec(value_ns=10)).run([book_event(), later])
@@ -162,7 +162,7 @@ def test_runner_invalidates_books_on_disconnect_marker() -> None:
 
     runner = BacktestRunner(lambda: Observer())
     result = runner.run(
-        [book_event(), NormalizedEvent(2, 101, "disconnected", 1)]
+        [book_event(), NormalizedEvent(2, 101_000_000, "disconnected", 1)]
     )
     assert result.fills == ()
     assert not runner.exchange_books["BTCUSDT"].valid
@@ -177,14 +177,14 @@ def test_fill_models_have_distinct_explicit_rules() -> None:
 
 
 def test_merged_reader_deduplicates_overlapping_gzip_records(tmp_path) -> None:
-    raw = "1\t" + message("orderbook.50.BTCUSDT", {"s": "BTCUSDT", "u": 1, "b": [["100.0", "1.000"]], "a": [["100.5", "1.000"]]}, cts=10) + "\n"
+    raw = "1\t" + message("orderbook.50.BTCUSDT", {"s": "BTCUSDT", "u": 1, "seq": 1, "b": [["100.0", "1.000"]], "a": [["100.5", "1.000"]]}, cts=10) + "\n"
     paths = []
     for index in range(2):
         path = tmp_path / f"part{index}.jsonl.gz"
         with gzip.open(path, "wt", encoding="utf-8") as target:
             target.write(raw)
         paths.append(path)
-    events = list(iter_merged_events(paths, {"BTCUSDT": instrument()}))
+    events = list(iter_merged_events(paths, {"BTCUSDT": instrument()}, initial_session="s0"))
     assert len(events) == 1
 
 

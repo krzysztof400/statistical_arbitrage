@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-
 EventKind = Literal["book", "trade", "connected", "disconnected"]
 
 
@@ -11,10 +10,12 @@ EventKind = Literal["book", "trade", "connected", "disconnected"]
 class BookUpdate:
     symbol: str
     update_id: int
-    sequence: int | None
+    sequence: int
     is_snapshot: bool
     bids: tuple[tuple[int, int], ...]
     asks: tuple[tuple[int, int], ...]
+    topic: str = ""
+    reset_epoch: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,3 +35,15 @@ class NormalizedEvent:
     kind: EventKind
     ordinal: int
     payload: BookUpdate | Trade | None = None
+    time_source: str = ""
+    session_order: int = 0
+    session_id: str = "s0"
+    file_order: int = 0
+    line_no: int = 1
+    item_index: int = 0
+
+    @property
+    def key(self) -> tuple[int, int, int, int, int, int]:
+        priority = {"connected": 0, "trade": 1, "book": 2, "disconnected": 3}
+        return (self.time_ns, self.session_order, priority[self.kind],
+                self.file_order, self.line_no, self.item_index)

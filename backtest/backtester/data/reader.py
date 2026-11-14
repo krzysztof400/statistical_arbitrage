@@ -1,69 +1,207 @@
 from __future__ import annotations
 
 import gzip
-import heapq
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
-from .models import NormalizedEvent
-from .parser import Instrument, parse_message
+from .models import BookUpdate, NormalizedEvent, Trade
+from .parser import Instrument, NormalizationError, checked_integer, parse_record
+
+
+@dataclass(frozen=True, slots=True)
+class RawRecord:
+    recv_ns: int
+    message: str | bytes
+    source: tuple[int, int]
+    session_order: int | None = None
+
+
+@dataclass(slots=True)
+class ReplayDiagnostics:
+    duplicates: int = 0
+    implicit_closes: int = 0
+    ignored: Counter = field(default_factory=Counter)
+
+
+def _physical_records(path: str | Path) -> Iterator[tuple[int, int, str]]:
+    with gzip.open(path, "rt", encoding="utf-8") as source:
+        for line_no, line in enumerate(source, 1):
+            try:
+                recv, separator, message = line.rstrip("\n").partition("\t")
+                if not separator or not recv.isdecimal():
+                    raise ValueError("invalid recorder framing")
+                yield line_no, checked_integer(int(recv), label="recv_ns"), message
+            except ValueError as exc:
+                raise ValueError(f"{path}:{line_no}: {exc}") from exc
 
 
 def iter_records(path: str | Path) -> Iterator[tuple[int, str]]:
-    """Stream concatenated gzip members produced by the recorder."""
-    with gzip.open(path, "rt", encoding="utf-8") as source:
-        for line_number, line in enumerate(source):
-            line = line.rstrip("\n")
-            if not line:
-                continue
-            recv_ns_text, separator, message = line.partition("\t")
-            if not separator:
-                raise ValueError(f"{path}:{line_number + 1}: missing tab separator")
-            yield int(recv_ns_text), message
+    for _, recv, message in _physical_records(path):
+        yield recv, message
 
 
-def iter_events(path: str | Path, instruments: dict[str, Instrument]) -> Iterator[NormalizedEvent]:
-    for ordinal, (recv_ns, message) in enumerate(iter_records(path)):
-        yield from parse_message(recv_ns, message, instruments, ordinal)
+def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instrument], *,
+                      sessions: Sequence[str] | None = None, initial_session: str | None = None,
+                      diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1) -> tuple[NormalizedEvent, ...]:
+    """Validate the whole offline dataset, reconstruct sessions, then sort once.
 
-
-def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instrument]) -> Iterator[NormalizedEvent]:
-    """K-way merge normalized files by exchange time with deterministic ties."""
-    streams = [iter_events(path, instruments) for path in paths]
-    heap: list[tuple[tuple[int, int, int, int], int, NormalizedEvent]] = []
-    for file_order, stream in enumerate(streams):
-        try:
-            event = next(stream)
-        except StopIteration:
+    Explicit sessions require membership on every record. Overlapping physical
+    copies must already map to the same logical source coordinate and session.
+    Otherwise recorder order defines sessions; clipped input requires initial_session.
+    """
+    if type(schema_version) is not int or schema_version != 1:
+        raise ValueError("unsupported schema_version")
+    diag = diagnostics if diagnostics is not None else ReplayDiagnostics()
+    if sessions is not None and (not sessions or len(set(sessions)) != len(sessions)
+                                 or any(not isinstance(s, str) or not s for s in sessions)):
+        raise ValueError("sessions must have unique nonempty IDs")
+    session_ids = list(sessions) if sessions is not None else ([initial_session] if initial_session else [])
+    current = 0 if initial_session else None
+    parsed = []
+    logical = {}
+    previous_source = None
+    closed = set()
+    for record in sorted(records, key=lambda r: r.source):
+        source = record.source
+        if (len(source) != 2 or type(source[0]) is not int or source[0] < 0
+                or type(source[1]) is not int or source[1] < 1):
+            raise ValueError("invalid logical source coordinate")
+        if source in logical:
+            old = logical[source]
+            if (record.recv_ns, record.message, record.session_order) != (old.recv_ns, old.message, old.session_order):
+                raise NormalizationError("conflicting_duplicate", source)
+            # Parse copies too, but do not reconstruct an extra connection boundary.
+            diag.duplicates += len(parse_record(record.recv_ns, record.message, instruments))
             continue
-        heapq.heappush(heap, (_sort_key(event, file_order), file_order, event))
-    seen: set[tuple[object, ...]] = set()
-    while heap:
-        _, file_order, event = heapq.heappop(heap)
-        identity = _event_identity(event)
-        if identity not in seen:
-            seen.add(identity)
-            yield event
+        logical[source] = record
         try:
-            next_event = next(streams[file_order])
-        except StopIteration:
+            events = parse_record(record.recv_ns, record.message, instruments, source[1] - 1)
+        except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+            raise NormalizationError(getattr(exc, "code", "malformed_message"), source, str(exc)) from exc
+        if not events:
+            import json
+            raw = json.loads(record.message)
+            diag.ignored[str(raw.get("topic", raw.get("op", "other")))] += 1
+        kind = events[0].kind if events else None
+        if sessions is not None:
+            order = record.session_order
+            if type(order) is not int or not 0 <= order < len(session_ids):
+                raise NormalizationError("missing_session_mapping", source)
+            if previous_source is not None and order < previous_source:
+                raise NormalizationError("ambiguous_session_mapping", source)
+            if current is not None and order != current and current not in closed:
+                diag.implicit_closes += 1
+            current = order
+            previous_source = order
+        elif kind == "connected":
+            if current is not None:
+                diag.implicit_closes += 1
+            current = len(session_ids)
+            session_ids.append(f"s{current}")
+        elif current is None:
+            raise NormalizationError("missing_initial_session", source)
+        assert current is not None
+        if current in closed:
+            raise NormalizationError("closed_session", source)
+        for event in events:
+            parsed.append(replace(event, file_order=source[0], line_no=source[1],
+                                  session_order=current, session_id=session_ids[current]))
+        if kind == "disconnected":
+            closed.add(current)
+            if sessions is None:
+                current = None
+
+    # Epochs are a source-order property. Snapshot copies must disappear first.
+    seen_snapshots, seen, epochs, book_times = {}, {}, {}, {}
+    retained = []
+    for event in parsed:
+        payload = event.payload
+        source = (event.file_order, event.line_no)
+        if isinstance(payload, BookUpdate):
+            topic_key = (event.session_id, payload.topic)
+            if payload.is_snapshot:
+                snap_key = (*topic_key, event.time_ns, payload.update_id, payload.sequence)
+                if snap_key in seen_snapshots:
+                    if seen_snapshots[snap_key] != payload:
+                        raise NormalizationError("conflicting_duplicate", source)
+                    diag.duplicates += 1
+                    continue
+                seen_snapshots[snap_key] = payload
+                epochs[topic_key] = epochs.get(topic_key, 0) + 1
+            payload = replace(payload, reset_epoch=epochs.get(topic_key, 0))
+            event = replace(event, payload=payload)
+            identity = (event.session_id, payload.topic, payload.reset_epoch,
+                        payload.update_id, payload.sequence, payload.is_snapshot)
+        elif isinstance(payload, Trade):
+            identity = (event.session_id, payload.symbol, payload.trade_id)
+        else:
+            identity = (event.session_id, event.kind)
+        economic = (event.time_ns, event.payload)
+        if identity in seen:
+            if seen[identity] != economic:
+                raise NormalizationError("conflicting_duplicate", source)
+            diag.duplicates += 1
             continue
-        heapq.heappush(heap, (_sort_key(next_event, file_order), file_order, next_event))
+        seen[identity] = economic
+        if isinstance(payload, BookUpdate):
+            key = (event.session_id, payload.symbol)
+            if event.time_ns < book_times.get(key, 0):
+                raise NormalizationError("book_time_regression", source)
+            book_times[key] = event.time_ns
+        retained.append(event)
+    bounds = {}
+    for order in range(len(session_ids)):
+        members = [e for e in retained if e.session_order == order]
+        times = [e.time_ns for e in members if e.payload is not None]
+        if not times:
+            if members:
+                raise NormalizationError("unanchored_session", (members[0].file_order, members[0].line_no))
+            continue
+        bounds[order] = (min(times), max(times))
+    previous_max = 0
+    for order, (start, end) in bounds.items():
+        if start < previous_max:
+            event = next(e for e in retained if e.session_order == order)
+            raise NormalizationError("session_time_overlap", (event.file_order, event.line_no))
+        previous_max = end
+    anchored = [replace(e, time_ns=bounds[e.session_order][0 if e.kind == "connected" else 1])
+                if e.payload is None else e for e in retained]
+    result = tuple(sorted(anchored, key=lambda e: e.key))
+    if len({e.key for e in result}) != len(result):
+        raise ValueError("nonunique event key")
+    return result
 
 
-def _sort_key(event: NormalizedEvent, file_order: int) -> tuple[int, int, int, int]:
-    kind_order = {"trade": 0, "book": 1, "connected": 2, "disconnected": 3}.get(event.kind, 99)
-    return event.time_ns, kind_order, file_order, event.ordinal
+def iter_events(path: str | Path, instruments: dict[str, Instrument], **kwargs) -> Iterator[NormalizedEvent]:
+    yield from iter_merged_events([path], instruments, **kwargs)
 
 
-def _event_identity(event: NormalizedEvent) -> tuple[object, ...]:
-    payload = event.payload
-    if payload is None:
-        payload_key: object = None
-    elif hasattr(payload, "trade_id"):
-        payload_key = (payload.symbol, payload.trade_id)
-    elif hasattr(payload, "update_id"):
-        payload_key = (payload.symbol, payload.update_id, payload.is_snapshot)
-    else:
-        payload_key = repr(payload)
-    return event.kind, event.time_ns, payload_key
+def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instrument], *,
+                       sessions: Sequence[str] | None = None, initial_session: str | None = None,
+                       source_mapping: Mapping[tuple[int, int], tuple[int, int, int]] | None = None,
+                       diagnostics: ReplayDiagnostics | None = None) -> Iterator[NormalizedEvent]:
+    """Paths are manifest order. Mapping values are logical file, line, session."""
+    records = []
+    for file_order, path in enumerate(paths):
+        for line, recv, message in _physical_records(path):
+            if source_mapping is not None:
+                if (file_order, line) not in source_mapping:
+                    raise NormalizationError("missing_source_mapping", (file_order, line))
+                logical_file, logical_line, order = source_mapping[file_order, line]
+                records.append(RawRecord(recv, message, (logical_file, logical_line), order))
+            else:
+                records.append(RawRecord(recv, message, (file_order, line)))
+    yield from normalize_records(records, instruments, sessions=sessions,
+                                 initial_session=initial_session, diagnostics=diagnostics)
+
+
+def checked_replay(events: Iterable[NormalizedEvent]) -> Iterator[NormalizedEvent]:
+    """Streaming guard for consumers of an already normalized dataset."""
+    previous = None
+    for event in events:
+        if previous is not None and event.key < previous:
+            raise NormalizationError("late_event", (event.file_order, event.line_no))
+        previous = event.key
+        yield event

@@ -3,9 +3,8 @@
 Deterministic Python primitives for replaying Bybit USDT linear-perpetual order-book data and testing research strategies.
 
 The target time/scale/ordering rules and shared fixtures are defined in
-[`../docs/contracts.md`](../docs/contracts.md). The current parser still copies
-exchange milliseconds without conversion and uses receive time for markers;
-B01 will bring it into conformance. See [known gaps](../docs/status.md).
+[`../docs/contracts.md`](../docs/contracts.md). The reader converts exchange milliseconds to nanoseconds, anchors connection
+markers to their session, and validates the complete dataset before replay. See [known gaps](../docs/status.md).
 
 ## Status
 
@@ -13,8 +12,8 @@ Implemented:
 
 - JSONL.gz recorder parsing, including concatenated gzip members
 - Integer tick and lot normalization from instrument metadata
-- Snapshot/delta book reconstruction with gap invalidation and crossed-book diagnostics
-- Deterministic k-way event merging and overlap deduplication
+- Atomic snapshot/delta books with monotonic ID checks and crossed/empty invalidation
+- Offline total ordering and session/reset-aware overlap deduplication
 - Stable virtual event queue and seeded latency distributions
 - Taker matching for market, limit, IOC, FOK, and post-only orders
 - Shadow consumption between recorded book updates
@@ -37,8 +36,8 @@ uv run --locked pytest -q
 
 After syncing, `./.venv/bin/python -m pytest -q` also works offline. For a fresh
 environment check and tool versions, see the [setup baseline](../docs/setup-baseline.md).
-The suite covers current primitives and shared-fixture consistency; it does not
-yet establish B01/B02 conformance. Package discovery includes only `backtester*`.
+The suite covers current primitives and runtime B01 replay/book conformance
+against shared golden fixtures. B02 accounting conformance is the next gate. Package discovery includes only `backtester*`.
 
 ## Input format
 
@@ -67,16 +66,31 @@ Parse a file or merge multiple files by exchange time:
 ```python
 from backtester.data.reader import iter_events, iter_merged_events
 
-for event in iter_events("data/raw/bybit_linear_20261012_10.jsonl.gz", instruments):
+for event in iter_events("data/raw/bybit_linear_20261012_10.jsonl.gz", instruments, initial_session="clipped-0"):
     print(event.time_ns, event.kind)
 
-for event in iter_merged_events(paths, instruments):
+for event in iter_merged_events(paths, instruments, initial_session="clipped-0"):
     process(event)
 ```
 
-The current implementation requires `u == previous_u + 1`. This is an existing
-limitation, not a verified exchange guarantee; B01 must implement the continuity
-policy in the shared contract. After invalidation, a fresh snapshot is required.
+Paths define recorder order; file rotation does not start a session. Omit
+`initial_session` when the input starts with a connected marker. Clipped input
+must name its initial session explicitly. The reader materializes and validates
+all input before sorting; it is not a bounded-memory streaming merge.
+
+Ambiguous legacy overlaps require explicit `sessions` and `source_mapping`.
+Mapping keys are physical `(file_order, one_based_line)` coordinates; values are
+`(logical_file_order, logical_line, session_order)`. Map each copy to its original
+logical coordinate and include every physical line. Independent recorder streams
+must be selected separately. `ReplayDiagnostics` counts duplicates, ignored
+messages and implicit closes. `parse_record` alone returns unanchored markers;
+use the reader for session-aware replay.
+
+Both `u` and `seq` must increase on deltas. Nonconsecutive IDs are accepted by
+default; `LocalBook(..., continuity="strict_consecutive")` is an optional diagnostic.
+Invalidation clears executable levels and requires a fresh two-sided uncrossed
+snapshot. The research runner delivers immutable invalidations and resets shadow
+consumption on snapshots; per-level shadow resets remain B03 work.
 
 ## Minimal research strategy
 

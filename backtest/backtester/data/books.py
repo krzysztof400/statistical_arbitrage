@@ -14,60 +14,62 @@ class BookGap:
 
 
 class LocalBook:
-    """Reconstruct one symbol's L2 book and expose explicit validity diagnostics."""
+    """Atomic L2 reconstruction; invalid state exposes no executable levels."""
 
-    def __init__(self, symbol: str) -> None:
-        self.symbol = symbol
+    def __init__(self, symbol: str, *, continuity: str = "monotonic_ids") -> None:
+        if continuity not in ("monotonic_ids", "strict_consecutive"):
+            raise ValueError("unknown continuity policy")
+        self.symbol, self.continuity = symbol, continuity
         self.bids: dict[int, int] = {}
         self.asks: dict[int, int] = {}
         self.last_update_id: int | None = None
+        self.last_sequence: int | None = None
         self.valid = False
         self.crossed_count = 0
         self.gaps: list[BookGap] = []
 
-    def invalidate(self, reason: str) -> None:
+    def invalidate(self, reason: str, received_update_id: int | None = None) -> None:
         self.valid = False
-        self.gaps.append(BookGap(self.symbol, self.last_update_id, self.last_update_id or 0, reason))
+        self.bids.clear()
+        self.asks.clear()
+        self.gaps.append(BookGap(self.symbol, self.last_update_id,
+                                 received_update_id if received_update_id is not None else self.last_update_id or 0, reason))
 
     def apply(self, update: BookUpdate) -> bool:
         if update.symbol != self.symbol:
             raise ValueError(f"expected {self.symbol}, got {update.symbol}")
-        if update.is_snapshot:
-            self.bids.clear()
-            self.asks.clear()
-            self._apply_levels(update)
-            self.last_update_id = update.update_id
-            self.valid = True
-        elif not self.valid:
+        snapshot = update.is_snapshot or update.update_id == 1
+        if not snapshot and not self.valid:
             return False
-        else:
-            expected = (self.last_update_id or 0) + 1
-            if update.update_id != expected:
-                self.gaps.append(BookGap(self.symbol, self.last_update_id, update.update_id, "update gap"))
-                self.valid = False
+        if not snapshot:
+            if (update.update_id <= self.last_update_id or update.sequence <= self.last_sequence
+                    or (self.continuity == "strict_consecutive" and update.update_id != self.last_update_id + 1)):
+                self.invalidate("id_regression" if self.continuity == "monotonic_ids" else "update_gap", update.update_id)
                 return False
-            self._apply_levels(update)
-            self.last_update_id = update.update_id
-        if self.best_bid is not None and self.best_ask is not None and self.best_bid >= self.best_ask:
-            self.crossed_count += 1
+        bids, asks = ({}, {}) if snapshot else (self.bids.copy(), self.asks.copy())
+        for levels, target in ((update.bids, bids), (update.asks, asks)):
+            if len({p for p, _ in levels}) != len(levels) or any(p <= 0 or q < 0 for p, q in levels):
+                self.invalidate("malformed_book", update.update_id)
+                return False
+            for price, size in levels:
+                if size:
+                    target[price] = size
+                else:
+                    target.pop(price, None)
+        if not bids or not asks or max(bids) >= min(asks):
+            crossed = bool(bids and asks and max(bids) >= min(asks))
+            self.crossed_count += int(crossed)
+            self.invalidate("crossed_book" if crossed else "empty_side", update.update_id)
+            return False
+        self.bids, self.asks = bids, asks
+        self.last_update_id, self.last_sequence = update.update_id, update.sequence
+        self.valid = True
         return True
-
-    def _apply_levels(self, update: BookUpdate) -> None:
-        for price, size in update.bids:
-            if size == 0:
-                self.bids.pop(price, None)
-            else:
-                self.bids[price] = size
-        for price, size in update.asks:
-            if size == 0:
-                self.asks.pop(price, None)
-            else:
-                self.asks[price] = size
 
     @property
     def best_bid(self) -> int | None:
-        return max(self.bids) if self.bids else None
+        return max(self.bids) if self.valid and self.bids else None
 
     @property
     def best_ask(self) -> int | None:
-        return min(self.asks) if self.asks else None
+        return min(self.asks) if self.valid and self.asks else None

@@ -6,6 +6,7 @@ from typing import Callable, Iterable
 from ..core import EventQueue, LinearAccount, Order, TakerMatcher
 from ..core.latency import LatencySampler, LatencySpec, OrderedLatencyChannel
 from ..data.books import LocalBook
+from ..data.reader import checked_replay
 from ..data.models import BookUpdate, NormalizedEvent, Trade
 from .strategy import BookView, Gateway, Strategy, StrategyContext
 
@@ -57,7 +58,7 @@ class BacktestRunner:
         self.events.push(arrival, "order", order)
 
     def run(self, events: Iterable[NormalizedEvent]) -> RunResult:
-        for event in events:
+        for event in checked_replay(events):
             self.events.push(event.time_ns, "market", event)
         context = StrategyContext(_Gateway(self))
         self.strategy.on_start(context)
@@ -74,18 +75,21 @@ class BacktestRunner:
         return RunResult(tuple(self._fills), self.account.snapshot(), tuple(self._delivered))
 
     def _market_event(self, event: NormalizedEvent, context: StrategyContext) -> None:
-        if event.kind == "disconnected":
+        if event.kind in ("connected", "disconnected"):
             for book in self.exchange_books.values():
-                book.invalidate("disconnected marker")
-            return
-        if event.kind == "connected":
+                book.invalidate(event.kind + " marker")
+                self.matcher.reset_shadow(book.symbol)
+                self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
             return
         if event.kind == "book":
             update = event.payload
             assert isinstance(update, BookUpdate)
             book = self.exchange_books.setdefault(update.symbol, LocalBook(update.symbol))
+            was_valid = book.valid
             applied = book.apply(update)
-            if applied:
+            if update.is_snapshot:
+                self.matcher.reset_shadow(update.symbol)
+            if applied or was_valid != book.valid:
                 delivery = self.md_channel.arrival(event.time_ns)
                 self.events.push(delivery, "deliver", BookView.from_book(book))
             return
