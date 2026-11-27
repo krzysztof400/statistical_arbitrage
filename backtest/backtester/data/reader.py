@@ -25,9 +25,16 @@ class ReplayDiagnostics:
     ignored: Counter = field(default_factory=Counter)
 
 
-def _physical_records(path: str | Path) -> Iterator[tuple[int, int, str]]:
+def _physical_records(path: str | Path, *, max_line_bytes: int = 8_000_000) -> Iterator[tuple[int, int, str]]:
     with gzip.open(path, "rt", encoding="utf-8") as source:
-        for line_no, line in enumerate(source, 1):
+        line_no = 0
+        while True:
+            line = source.readline(max_line_bytes + 1)
+            if not line:
+                break
+            line_no += 1
+            if len(line.encode("utf-8")) > max_line_bytes:
+                raise ValueError(f"{path}:{line_no}: record byte limit exceeded")
             try:
                 recv, separator, message = line.rstrip("\n").partition("\t")
                 if not separator or not recv.isdecimal():
@@ -44,7 +51,9 @@ def iter_records(path: str | Path) -> Iterator[tuple[int, str]]:
 
 def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instrument], *,
                       sessions: Sequence[str] | None = None, initial_session: str | None = None,
-                      diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1) -> tuple[NormalizedEvent, ...]:
+                      diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1,
+                      max_records: int = 1_000_000, max_events: int = 2_000_000,
+                      max_input_bytes: int = 256_000_000) -> tuple[NormalizedEvent, ...]:
     """Validate the whole offline dataset, reconstruct sessions, then sort once.
 
     Explicit sessions require membership on every record. Overlapping physical
@@ -63,7 +72,14 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
     logical = {}
     previous_source = None
     closed = set()
-    for record in sorted(records, key=lambda r: r.source):
+    bounded = []
+    total_bytes = 0
+    for record in records:
+        total_bytes += len(record.message.encode("utf-8") if isinstance(record.message, str) else record.message)
+        if len(bounded) >= max_records or total_bytes > max_input_bytes:
+            raise ValueError("normalization input limit exceeded; select a smaller dataset or raise explicit limits")
+        bounded.append(record)
+    for record in sorted(bounded, key=lambda r: r.source):
         source = record.source
         if (len(source) != 2 or type(source[0]) is not int or source[0] < 0
                 or type(source[1]) is not int or source[1] < 1):
@@ -106,6 +122,8 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
         if current in closed:
             raise NormalizationError("closed_session", source)
         for event in events:
+            if len(parsed) >= max_events:
+                raise ValueError("normalization event limit exceeded")
             parsed.append(replace(event, file_order=source[0], line_no=source[1],
                                   session_order=current, session_id=session_ids[current]))
         if kind == "disconnected":
@@ -183,20 +201,25 @@ def iter_events(path: str | Path, instruments: dict[str, Instrument], **kwargs) 
 def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instrument], *,
                        sessions: Sequence[str] | None = None, initial_session: str | None = None,
                        source_mapping: Mapping[tuple[int, int], tuple[int, int, int]] | None = None,
-                       diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1) -> Iterator[NormalizedEvent]:
+                       diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1,
+                       max_records: int = 1_000_000, max_events: int = 2_000_000,
+                       max_input_bytes: int = 256_000_000,
+                       max_line_bytes: int = 8_000_000) -> Iterator[NormalizedEvent]:
     """Paths are manifest order. Mapping values are logical file, line, session."""
-    records = []
-    for file_order, path in enumerate(paths):
-        for line, recv, message in _physical_records(path):
-            if source_mapping is not None:
-                if (file_order, line) not in source_mapping:
-                    raise NormalizationError("missing_source_mapping", (file_order, line))
-                logical_file, logical_line, order = source_mapping[file_order, line]
-                records.append(RawRecord(recv, message, (logical_file, logical_line), order))
-            else:
-                records.append(RawRecord(recv, message, (file_order, line)))
-    yield from normalize_records(records, instruments, sessions=sessions,
-                                 initial_session=initial_session, diagnostics=diagnostics, schema_version=schema_version)
+    def records():
+        for file_order, path in enumerate(paths):
+            for line, recv, message in _physical_records(path, max_line_bytes=max_line_bytes):
+                if source_mapping is not None:
+                    if (file_order, line) not in source_mapping:
+                        raise NormalizationError("missing_source_mapping", (file_order, line))
+                    logical_file, logical_line, order = source_mapping[file_order, line]
+                    yield RawRecord(recv, message, (logical_file, logical_line), order)
+                else:
+                    yield RawRecord(recv, message, (file_order, line))
+    yield from normalize_records(records(), instruments, sessions=sessions,
+                                 initial_session=initial_session, diagnostics=diagnostics,
+                                 schema_version=schema_version, max_records=max_records,
+                                 max_events=max_events, max_input_bytes=max_input_bytes)
 
 
 def checked_replay(events: Iterable[NormalizedEvent]) -> Iterator[NormalizedEvent]:

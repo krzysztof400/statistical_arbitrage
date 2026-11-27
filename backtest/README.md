@@ -24,7 +24,7 @@ Implemented:
 - Validated delayed research runner with immutable order states, ack/fill latency,
   timers, cancel/amend, resting remainders and end-of-data cancellation
 
-Not yet implemented from `plan.md`: normalized Parquet caching, output metrics/artifacts, sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
+Not yet implemented from `plan.md`: output metrics/artifacts, sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
 
 ## Setup
 
@@ -78,7 +78,45 @@ for event in iter_merged_events(paths, instruments, initial_session="clipped-0")
 Paths define recorder order; file rotation does not start a session. Omit
 `initial_session` when the input starts with a connected marker. Clipped input
 must name its initial session explicitly. The reader materializes and validates
-all input before sorting; it is not a bounded-memory streaming merge.
+all input before sorting. Preprocessing rejects inputs exceeding its explicit
+record, event, uncompressed-byte or line budgets; it does not spill sorts to disk.
+Defaults are 1 million records, 2 million events, 256 MB of message bytes and
+8 MB per line. These are input budgets, not a process RSS guarantee; Python book
+and deduplication objects add overhead. Raise limits deliberately for larger data.
+
+### Metadata, cache and quality (D01)
+
+Fetch a paginated instrument snapshot explicitly (never during replay):
+
+```bash
+python -m backtester.data.instruments instruments.json
+```
+
+Snapshots retain raw responses, endpoint, retrieval time and payload SHA-256.
+`load_snapshot(json.load(...))` verifies the payload and selects USDT linear
+perpetuals. The core currently has one quantity cap, so the adapter conservatively
+uses the smaller market/limit maximum; original limits remain in the snapshot.
+Fields follow the [official instrument endpoint](https://bybit-exchange.github.io/docs/v5/market/instrument).
+
+```python
+from backtester.data.cache import prepare_dataset
+
+dataset = prepare_dataset(paths, instruments, "data/cache", initial_session="clip",
+                          schema_version=2, metadata_provenance={"snapshot_sha256": "..."})
+events = iter(dataset)  # reusable, 4096-event Parquet batches; no raw JSON parsing
+print(dataset.quality, dataset.manifest)
+```
+
+Cache identity includes ordered input hashes, metadata and provenance, parser/cache
+versions, Arrow version and replay options (including session/overlap mappings).
+Only fully validated datasets publish atomically; checksums reject damaged caches.
+Parquet has typed event/time/source columns and a canonical JSON payload column,
+including exact rational ticker fields. Quality covers the first-to-last exchange
+time, per-symbol book/trade/ticker counts, invalid duration, crossings and reasoned
+gaps; `data_quality(..., end_time_ns=...)` includes an explicit invalid tail.
+An absent topic is reported as zero observations, never inferred to be complete.
+Cache retention is manual: delete unused content-addressed directories when no
+reader is using them. No automatic eviction occurs.
 
 Ambiguous legacy overlaps require explicit `sessions` and `source_mapping`.
 Mapping keys are physical `(file_order, one_based_line)` coordinates; values are

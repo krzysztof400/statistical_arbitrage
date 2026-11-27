@@ -7,6 +7,9 @@ name = "statistical-arbitrage-backtester"
 version = "0.1.0"
 description = "Deterministic Bybit linear-perpetual backtester"
 requires-python = ">=3.11"
+dependencies = [
+    "pyarrow==23.0.1",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
