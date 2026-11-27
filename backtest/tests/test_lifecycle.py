@@ -171,3 +171,23 @@ def test_invalid_book_rejects_and_event_budget_bounds_feedback_loop():
 
     with pytest.raises(RuntimeError, match="event budget"):
         BacktestRunner(Loop, instruments=INST, max_events=10).run([market()])
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="A position overflow on a later level leaves earlier fills booked")
+def test_failed_multilevel_fok_preserves_account_and_depth():
+    from backtester.core import Fill
+
+    ex = exchange()
+    ex.books["X"].apply(market(asks=((101, 1), (102, 1))).payload)
+    ex.account.apply_fill(Fill("seed", "X", "Buy", 100, 2**63 - 2))
+    before = ex.account.snapshot()
+    try:
+        updates = ex.place(Order("overflow", "X", "Buy", 2, "FOK", 102), 10)
+    except ValueError as exc:
+        assert "position overflow" in str(exc)
+    else:
+        assert not updates[0].accepted
+    assert ex.account.snapshot() == before
+    retry = ex.place(Order("fits", "X", "Buy", 1, "FOK", 101), 11)
+    assert retry[-1].status == "Filled"

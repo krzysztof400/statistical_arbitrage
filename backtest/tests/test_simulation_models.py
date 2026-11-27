@@ -424,3 +424,31 @@ def test_raw_mixed_topic_v2_replay_drives_validated_fill_and_exact_funding(tmp_p
     assert [(fill.price, fill.quantity) for fill in result.fills] == [(101, 2)]
     assert result.funding_payments == ((20_000_000, "X", Fraction("-0.2")),)
     assert result.account.equity == Fraction("997.8")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="The same print's excess is allocated separately to each queued order")
+def test_two_resting_orders_share_only_volume_left_after_external_queue():
+    class TwoOrders(Strategy):
+        def on_book(self, symbol, book):
+            for order_id in ("first", "second"):
+                self.ctx.gateway.send_order(Order(order_id, symbol, "Buy", 3, "PostOnly", 99))
+
+    runner = BacktestRunner(TwoOrders, instruments=INST, fill_model="queue")
+    result = runner.run([market(), trade(20, 12), trade(30, 2)])
+    # Ten visible lots are ahead of both orders. Two lots reach us in each print.
+    assert [(row["time_ns"], row["order_id"], row["quantity"]) for row in result.report.fills] == [
+        (20, "first", 2), (30, "first", 1), (30, "second", 1),
+    ]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="Changing the ticker schedule removes the configured constant payment")
+def test_constant_funding_survives_ticker_rescheduling():
+    account = LinearAccount("1000", instruments=INST)
+    account.apply_fill(Fill("entry", "X", "Buy", 100, 2))
+    funding = FundingConfig(mode="constant", constant_rate="0.01", times_ns={"X": (30,)})
+    result = BacktestRunner(Strategy, account=account, funding=funding, end_time_ns=40).run([
+        ticker(10, mark=100, next_time=30), ticker(20, rate=Fraction("0.5"), next_time=40),
+    ])
+    assert result.funding_payments == ((30, "X", -2),)

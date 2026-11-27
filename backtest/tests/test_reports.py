@@ -163,3 +163,56 @@ def test_raw_and_cached_fixture_runs_produce_identical_artifacts(tmp_path):
         write_report(tmp_path / label, report, provenance=PROVENANCE)
     for file in (tmp_path / 'raw').iterdir():
         assert file.read_bytes() == (tmp_path / 'cached' / file.name).read_bytes()
+
+
+@pytest.mark.xfail(strict=True, raises=OverflowError,
+                   reason="Rejected out-of-range quantities overflow the orders Parquet schema")
+def test_report_can_publish_after_rejecting_oversized_order(tmp_path):
+    class Oversized(Strategy):
+        def on_book(self, symbol, book):
+            self.ctx.gateway.send_order(Order("oversized", symbol, "Buy", 2**63, "Market"))
+
+    result = BacktestRunner(Oversized, instruments=INST).run([market()])
+    reject, = result.order_updates
+    assert not reject.accepted and reject.ret_code == 10001
+    write_report(tmp_path / "run", result.report, provenance=PROVENANCE)
+    row, = pq.read_table(tmp_path / "run" / "orders.parquet").to_pylist()
+    assert (row["order_id"], row["status"], row["reason"]) == (
+        "oversized", "Rejected", reject.reason,
+    )
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="A later book at the fill timestamp replaces the causal fill-time mid")
+def test_maker_adverse_selection_uses_book_visible_at_exchange_execution():
+    from test_simulation_models import Maker, trade
+
+    result = BacktestRunner(Maker, instruments=INST).run([
+        market(SECOND), trade(2*SECOND, 1, price=98),
+        market(2*SECOND, uid=2, bids=((99, 0), (97, 10)), asks=((101, 0), (99, 10))),
+        trade(3*SECOND, 1, side="Buy", price=99),
+    ])
+    assert len(result.fills) == 1
+    samples = fixed_equity(result.report.equity, SECOND, 3*SECOND)
+    metrics = calculate_metrics(result.report, samples, SECOND)
+    # The trade fills at mid 100. The subsequent book moves the mid to 98.
+    assert metrics["adverse_selection_bps"]["1"] == {"mean": 200, "observations": 1}
+
+
+def test_failed_parquet_write_leaves_destination_available_for_retry(tmp_path, monkeypatch):
+    report = run().report
+    destination = tmp_path / "run"
+    write_table = pq.write_table
+
+    def fail_on_fills(table, path, **options):
+        if path.name == "fills.parquet":
+            raise OSError("simulated disk full")
+        write_table(table, path, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pq, "write_table", fail_on_fills)
+        with pytest.raises(OSError, match="simulated disk full"):
+            write_report(destination, report, provenance=PROVENANCE)
+    assert list(tmp_path.iterdir()) == []
+    manifest = write_report(destination, report, provenance=PROVENANCE)
+    assert sha256_file(destination / "fills.parquet") == manifest["artifacts"]["fills.parquet"]
