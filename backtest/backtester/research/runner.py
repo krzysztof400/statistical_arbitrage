@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Callable, Iterable
 
 from ..core import EventQueue, Fill, LinearAccount, Order, OrderExchange, OrderValidator, RateLimiter
@@ -12,6 +13,9 @@ from ..data.models import BookUpdate, NormalizedEvent, Trade, Ticker
 from ..core.risk import MarginConfig, MarginRisk
 from ..core.valuation import FundingConfig, MarkPolicy, MarketValuation
 from .strategy import BookView, Gateway, Strategy, StrategyContext
+from .reports import ReportData
+from ..data.quality import data_quality
+from ..data.serialization import value
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +29,7 @@ class RunResult:
     funding_payments: tuple = ()
     fill_model: str = "trade_through"
     funding_mode: str = "ignore"
+    report: ReportData | None = None
 
 
 @dataclass(slots=True)
@@ -63,6 +68,7 @@ class BacktestRunner:
         cancellation_rule: str = "behind_us",
         mark_policy: MarkPolicy = MarkPolicy(), funding: FundingConfig = FundingConfig(),
         margin: MarginConfig | None = None,
+        strategy_parameters: dict | None = None,
     ) -> None:
         self.strategy = strategy_factory()
         if account is None and instruments is None:
@@ -89,6 +95,28 @@ class BacktestRunner:
         self._fills, self._updates, self._delivered = [], [], []
         self._used = self._closing = False
         self.status = "COMPLETED"
+        self.resolved_config = value({
+            "strategy": f"{type(self.strategy).__module__}.{type(self.strategy).__qualname__}",
+            "strategy_parameters": strategy_parameters or {}, "seed": seed,
+            "instruments": self.account.instruments, "initial_account": self.account.snapshot(),
+            "maker_bps": self.account.maker_bps, "taker_bps": self.account.taker_bps,
+            "latency": {"market_data": market_data_latency, "order": order_latency, "ack": ack_latency},
+            "empirical_samples": {"market_data": self.md_channel.sampler._samples,
+                                  "order": self.order_channel.sampler._samples,
+                                  "ack": self.ack_channel.sampler._samples},
+            "rate_limits": rate_limiter.buckets if rate_limiter else None,
+            "max_events": self.max_events, "fill_model": fill_model,
+            "queue_pessimism": str(queue_pessimism), "cancellation_rule": cancellation_rule,
+            "mark_policy": mark_policy, "funding": funding, "margin": margin,
+            "shadow_consumption": self.matcher.shadow_consumption,
+        })
+        # Empirical contents, rather than host paths, identify the actual model.
+        for spec in self.resolved_config["latency"].values():
+            spec.pop("empirical_path")
+        self._report_orders, self._report_fills, self._equity, self._mids = [], [], [], []
+        self._command_decisions, self._decisions, self._order_symbols = {}, {}, {}
+        self._liquidation_time = None
+        self._record_equity()
 
     def submit(self, order: Order) -> None:
         self.command("order", order)
@@ -96,7 +124,14 @@ class BacktestRunner:
     def command(self, kind: str, payload: object) -> None:
         if self._closing:
             raise RuntimeError("run is closing; commands are disabled")
-        self.events.push(self.order_channel.arrival(self.now_ns), kind, payload)
+        event = self.events.push(self.order_channel.arrival(self.now_ns), kind, payload)
+        if kind in ("order", "amend"):
+            if kind == "order":
+                self._order_symbols.setdefault(payload.order_id, payload.symbol)
+            symbol = payload.symbol if kind == "order" else self._order_symbols.get(payload[0])
+            book = self.strategy_books.get(symbol)
+            mid = Fraction(book.best_bid + book.best_ask, 2) if book and book.valid else None
+            self._command_decisions[event.sequence] = (self.now_ns, mid)
 
     def set_timer(self, timer_id: str, time_ns: int) -> None:
         checked_integer(time_ns, label="timer time")
@@ -148,12 +183,20 @@ class BacktestRunner:
                 else:
                     self.strategy.on_order_update(event.payload)
             elif event.kind == "order":
-                self._feedback(self.exchange.place(event.payload, self.now_ns))
+                updates = self.exchange.place(event.payload, self.now_ns)
+                decision = self._command_decisions.pop(event.sequence)
+                if updates[0].accepted:
+                    self._decisions[event.payload.order_id] = decision
+                self._feedback(updates)
             elif event.kind == "cancel":
                 self._feedback(self.exchange.cancel(event.payload, self.now_ns))
             elif event.kind == "amend":
                 order_id, quantity, price = event.payload
-                self._feedback(self.exchange.amend(order_id, self.now_ns, quantity=quantity, price=price))
+                updates = self.exchange.amend(order_id, self.now_ns, quantity=quantity, price=price)
+                decision = self._command_decisions.pop(event.sequence)
+                if any(getattr(update, "accepted", False) for update in updates):
+                    self._decisions[order_id] = decision
+                self._feedback(updates)
             elif event.kind == "timer":
                 self.strategy.on_timer(event.payload)
             elif event.kind == "funding":
@@ -162,24 +205,57 @@ class BacktestRunner:
                 pass
             if self.risk and self.status != "LIQUIDATED" and self.risk.liquidated():
                 self.status = "LIQUIDATED"
+                self._liquidation_time = self.now_ns
                 self._closing = True
                 self._feedback(self.exchange.close(self.now_ns, "liquidated"))
+            self._record_equity()
         if self.status != "LIQUIDATED":
             self.valuation.refresh(self.now_ns)
         if self.funding_config.mode == "ticker" and not self.valuation.payments:
             self.valuation.warn("TICKER FUNDING: no payments observed; verify ticker/schedule coverage")
         self.strategy.on_end(context)
+        self._record_equity()
+        self.resolved_config["end_time_ns"] = self.end_time_ns
+        self.resolved_config["report_end_ns"] = max(self.now_ns, self.end_time_ns)
+        quality = data_quality(inputs, self.account.instruments,
+                               end_time_ns=self._liquidation_time if self._liquidation_time is not None else self.end_time_ns)
+        report = ReportData(self.resolved_config, tuple(self._report_orders), tuple(self._report_fills),
+                            tuple(self._equity), tuple(self._mids), quality, self.account.snapshot(),
+                            self.status, tuple(self.valuation.warnings), tuple(self.valuation.payments))
         return RunResult(tuple(self._fills), self.account.snapshot(), tuple(self._delivered),
                          tuple(self._updates), self.status, tuple(self.valuation.warnings),
                          tuple(self.valuation.payments), self.exchange.fill_model.name,
-                         self.funding_config.mode)
+                         self.funding_config.mode, report)
+
+    def _record_equity(self):
+        snapshot = self.account.snapshot()
+        row = {"time_ns": self.now_ns, **{name: getattr(snapshot, name) for name in
+               ("cash", "equity", "realized_pnl", "unrealized_pnl", "fees", "funding")}}
+        if self._equity and self._equity[-1]["time_ns"] == self.now_ns:
+            self._equity[-1] = row
+        else:
+            self._equity.append(row)
 
     def _feedback(self, updates: tuple) -> None:
         for update in updates:
             if isinstance(update, Fill):
                 self._fills.append(update)
+                decision_time, mid = self._decisions.get(update.order_id, (None, None))
+                self._report_fills.append({**value(update), "time_ns": self.now_ns,
+                                           "decision_time_ns": decision_time, "decision_mid": mid})
             else:
                 self._updates.append(update)
+                order = getattr(update, "order", None)
+                row = {"time_ns": self.now_ns, "order_id": update.order_id,
+                       "symbol": order.symbol if order else None,
+                       "side": order.side if order else None, "quantity": order.quantity if order else None,
+                       "price": order.price if order else None, "order_type": order.order_type if order else None,
+                       "reduce_only": order.reduce_only if order else None,
+                       "status": getattr(update, "status", "CommandRejected"),
+                       "action": update.action, "accepted": update.accepted,
+                       "filled": getattr(update, "filled", None), "remaining": getattr(update, "remaining", None),
+                       "reason": update.reason, "ret_code": update.ret_code}
+                self._report_orders.append(row)
             self.events.push(self.ack_channel.arrival(self.now_ns), "feedback", update)
 
     def _market_event(self, event: NormalizedEvent) -> None:
@@ -188,6 +264,7 @@ class BacktestRunner:
                 book.invalidate(event.kind + " marker")
                 self.matcher.reset_shadow(book.symbol)
                 self.exchange.invalidate(book.symbol)
+                self._mids.append({"time_ns": self.now_ns, "symbol": book.symbol, "mid": None})
                 self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
             self.valuation.disconnect(self.now_ns)
             return
@@ -201,6 +278,8 @@ class BacktestRunner:
             was_valid = book.valid
             old_bids, old_asks = dict(book.bids), dict(book.asks)
             applied = book.apply(update)
+            self._mids.append({"time_ns": self.now_ns, "symbol": book.symbol,
+                               "mid": Fraction(book.best_bid + book.best_ask, 2) if book.valid else None})
             if update.is_snapshot or not book.valid:
                 self.matcher.reset_shadow(update.symbol)
             elif applied:

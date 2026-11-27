@@ -9,7 +9,7 @@ def data_quality(events, symbols, *, end_time_ns=None):
     counts = {s: {"book": 0, "trade": 0, "ticker": 0} for s in books}
     invalid = {s: 0 for s in books}
     gaps = []
-    start = previous = None
+    start = previous = observed_end = None
     for event in checked_replay(events):
         if end_time_ns is not None and event.time_ns > end_time_ns:
             break
@@ -19,6 +19,8 @@ def data_quality(events, symbols, *, end_time_ns=None):
             if not book.valid:
                 invalid[symbol] += event.time_ns - previous
         previous = event.time_ns
+        if event.payload is not None:
+            observed_end = event.time_ns
         if event.kind in ("connected", "disconnected"):
             targets = books.values()
         elif isinstance(event.payload, BookUpdate):
@@ -44,7 +46,7 @@ def data_quality(events, symbols, *, end_time_ns=None):
         for s, book in books.items():
             if not book.valid:
                 invalid[s] += end - previous
-    return {"schema_version": 1, "start_ns": start, "end_ns": end,
+    return {"schema_version": 1, "start_ns": start, "end_ns": end, "observed_end_ns": observed_end,
             "symbols": {s: {"counts": counts[s], "invalid_ns": invalid[s],
                             "crossed_count": b.crossed_count} for s, b in books.items()},
             "gaps": gaps}

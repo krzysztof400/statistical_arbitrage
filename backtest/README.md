@@ -24,7 +24,7 @@ Implemented:
 - Validated delayed research runner with immutable order states, ack/fill latency,
   timers, cancel/amend, resting remainders and end-of-data cancellation
 
-Not yet implemented from `plan.md`: output metrics/artifacts, sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
+Not yet implemented from `plan.md`: sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
 
 ## Setup
 
@@ -275,7 +275,87 @@ notional * maintenance_rate stops at `LIQUIDATED`, cancels live orders and drain
 feedback while preserving the breach valuation. No forced liquidation fills,
 liquidation fees, exchange risk tiers or exchange market-order slippage caps are
 modeled. The selected fill model, funding mode, warnings and payments are retained
-in `RunResult`; persistent report headers/artifacts remain R01 work.
+in `RunResult` and persistent report headers/artifacts.
+
+## Deterministic reports (R01)
+
+```python
+from backtester.research import BacktestRunner, write_report
+
+result = BacktestRunner(BuyAtAsk, instruments=instruments,
+                        strategy_parameters={}).run(dataset)
+write_report("runs/fixture-001", result.report,
+             provenance={"git_commit": "<source commit>",
+                         "input_hashes": dataset.manifest["inputs"],
+                         "parser_version": dataset.manifest["parser_version"],
+                         "cache_key": dataset.manifest["key"], "source_dirty": False},
+             equity_interval_ns=1_000_000_000,
+             observations={"host": "optional host", "duration_seconds": 0})
+```
+
+The writer creates a new directory atomically and refuses existing destinations.
+Supply actual source provenance, including dirty-source hashes when relevant.
+`strategy_parameters` records startup parameters; the strategy factory remains
+responsible for applying them. Empirical latency samples are captured in resolved
+config, with filesystem paths removed. The initial account, exact instrument/fee
+settings, seed, latency distributions, queue/funding/mark/margin policies, rate
+bucket startup state, event budget and end time are also recorded.
+
+Version 1 artifacts:
+
+| File | Contents |
+| --- | --- |
+| `config.resolved.yaml` | Canonical JSON (a YAML subset) of resolved startup settings |
+| `manifest.json` | Source/input provenance, seed, serializer versions and SHA-256 of every canonical artifact |
+| `orders.parquet` | Exchange-time lifecycle updates and rejected commands, including original order fields, status, action, cumulative filled/remainder and reason/code |
+| `fills.parquet` | Exchange execution time, order/symbol/side, integer price/lots, maker/taker, decision time and strategy-visible midpoint |
+| `equity.parquet` | Fixed-frequency cash/equity, realized/unrealized PnL, fees and funding |
+| `book_gaps.parquet`, `quality.json` | Invalidations with time/reason/IDs and coverage, invalid durations and crossings |
+| `mids.parquet` | Exchange book midpoints and explicit invalidations for adverse-selection calculations |
+| `metrics.json` | PnL, fees, funding, turnover, fill ratios, slippage, sampled Sharpe/drawdown and maker adverse selection |
+| `account.json`, `funding.json` | Exact final portfolio and timed funding payments |
+| `header.json` | Fill model, resolved latency/funding settings, invalid time, crossed-book count and coverage warnings |
+| `observations.json` | Optional host/duration/location observations, excluded from canonical checksums |
+
+Parquet schemas are declared in `research/reports.py`; even empty tables retain
+their types. Times/prices/lots are signed int64, amounts/midpoints are reduced
+`numerator/denominator` strings, unavailable values are null. Rows preserve causal
+order, including equal-time updates. Parquet serialization uses pinned PyArrow,
+uncompressed pages, fixed row groups and no dictionaries/statistics. Canonical
+JSON uses sorted keys and compact UTF-8 with one trailing newline. Reproducibility
+requires the same source, Python/Arrow versions, input, config and seed. Host
+timing is never a canonical field.
+
+Metrics definitions:
+
+- Gross PnL is the change in realized plus marked unrealized PnL from startup;
+  net subtracts run fees and adds run funding. Missing required marks yield null.
+  Turnover sums absolute executed notional using both instrument scales.
+- Fill ratios use executed lots / latest accepted total quantity per order,
+  aggregated per symbol. Rejected creates are excluded; amendments replace the
+  denominator. Lots from different symbols are never added into one ratio.
+- Slippage is signed execution cost versus the midpoint visible to the strategy
+  at the accepted create/amend decision, weighted by reference notional, in bps.
+  Missing decision books are excluded; covered reference notional is reported.
+- Equity samples start at the first input exchange time and continue every
+  configured interval through the configured end or final drained event,
+  whichever is later. They use the last state at or before the sample (including
+  all equal-time events). No partial final interval is appended. Empty runs start
+  at zero. Sample budgets reject accidentally huge grids for epoch timestamps.
+- Sharpe uses arithmetic equity returns, sample variance and a 365-day year,
+  with Decimal precision 34. Fewer than two returns or zero variance yield null.
+  Drawdown is maximum peak-to-trough fractional loss on these same samples.
+  Missing/nonpositive sampled equity makes both risk metrics unavailable.
+- Maker adverse selection at 1/10/60 seconds is the signed adverse exchange-mid
+  move relative to the fill-time exchange mid in bps, weighted by filled lots.
+  Midpoints carry forward until invalidated. Horizons beyond observed market
+  coverage or with invalid/missing endpoint books are excluded, with counts.
+  An extended configured end time does not create observed future coverage.
+
+`ReportData` is the runner-independent boundary: an engine adapter can supply the
+same timed orders/fills/equity/midpoint rows, quality, final account and resolved
+config to `write_report`. Current tests demonstrate fixture/core reporting and
+raw/cache equality; actual C++ engine replay and parity remain S00/S01 work.
 
 ## Package layout
 
