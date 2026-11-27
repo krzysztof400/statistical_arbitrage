@@ -64,9 +64,17 @@ class TakerExchange:
         reason = self.risk_reason(order)
         if reason:
             return ExchangeResult(False, ret_msg=reason)
-        result: MatchResult = self.matcher.execute(order, book)
+        result = self._execute(order, book)
         if result.rejected:
             return ExchangeResult(False, result.fills, result.remaining, 10001, result.reason)
-        for fill in result.fills:
-            self.account.apply_fill(fill)
         return ExchangeResult(True, result.fills, result.remaining)
+
+    def _execute(self, order: Order, book: LocalBook) -> MatchResult:
+        result = self.matcher.match(order, book)
+        if result.fills:
+            try:
+                self.account.apply_fills(result.fills)
+            except ValueError as exc:
+                return MatchResult((), order.quantity, True, str(exc))
+            self.matcher.consume(result.fills)
+        return result

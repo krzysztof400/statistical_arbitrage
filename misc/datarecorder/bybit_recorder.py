@@ -27,7 +27,7 @@ class HourlyWriter:
         os.makedirs(outdir, exist_ok=True)
 
     def write(self, recv_ns, payload):
-        hour = datetime.fromtimestamp(recv_ns / 1e9, timezone.utc).strftime("%Y%m%d_%H")
+        hour = datetime.fromtimestamp(recv_ns // 1_000_000_000, timezone.utc).strftime("%Y%m%d_%H")
         if hour != self.hour:
             self.close()
             path = os.path.join(self.outdir, f"bybit_linear_{hour}.jsonl.gz")

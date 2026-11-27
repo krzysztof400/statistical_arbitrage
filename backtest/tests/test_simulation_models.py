@@ -426,8 +426,6 @@ def test_raw_mixed_topic_v2_replay_drives_validated_fill_and_exact_funding(tmp_p
     assert result.account.equity == Fraction("997.8")
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="The same print's excess is allocated separately to each queued order")
 def test_two_resting_orders_share_only_volume_left_after_external_queue():
     class TwoOrders(Strategy):
         def on_book(self, symbol, book):
@@ -442,13 +440,39 @@ def test_two_resting_orders_share_only_volume_left_after_external_queue():
     ]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="Changing the ticker schedule removes the configured constant payment")
-def test_constant_funding_survives_ticker_rescheduling():
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_constant_funding_survives_ticker_rescheduling(snapshot):
     account = LinearAccount("1000", instruments=INST)
     account.apply_fill(Fill("entry", "X", "Buy", 100, 2))
     funding = FundingConfig(mode="constant", constant_rate="0.01", times_ns={"X": (30,)})
     result = BacktestRunner(Strategy, account=account, funding=funding, end_time_ns=40).run([
-        ticker(10, mark=100, next_time=30), ticker(20, rate=Fraction("0.5"), next_time=40),
+        ticker(10, mark=100, next_time=30),
+        ticker(20, mark=100, rate=Fraction("0.5"), next_time=40, snapshot=snapshot),
     ])
     assert result.funding_payments == ((30, "X", -2),)
+
+
+def test_queue_keeps_arrival_priority_when_visible_depth_drops():
+    class TwoOrders(Strategy):
+        def on_book(self, symbol, book):
+            order_id = "first" if self.ctx.gateway.now() == 10 else "second"
+            self.ctx.gateway.send_order(Order(order_id, symbol, "Buy", 2, "PostOnly", 99))
+
+    result = BacktestRunner(TwoOrders, instruments=INST, fill_model="queue").run([
+        market(), market(20, uid=2, bids=((99, 4),), asks=()),
+        trade(30, 8), trade(40, 5),
+    ])
+    assert [(row["time_ns"], row["order_id"], row["quantity"]) for row in result.report.fills] == [
+        (40, "first", 2), (40, "second", 1),
+    ]
+
+
+def test_maker_overflow_cancels_order_without_booking_a_fill():
+    ex = exchange()
+    ex.account.apply_fill(Fill("seed", "X", "Buy", 100, 2**63 - 1))
+    before = ex.account.snapshot()
+    ex.place(Order("maker", "X", "Buy", 1, "PostOnly", 99), 10)
+    cancelled, = ex.on_trade(trade(20, 1, price=98).payload, 20)
+    assert (cancelled.status, cancelled.filled, cancelled.remaining) == ("Cancelled", 0, 1)
+    assert cancelled.reason == "position overflow"
+    assert ex.account.snapshot() == before

@@ -64,6 +64,18 @@ class TakerMatcher:
                 self._shadow.pop((symbol, side, price), None)
 
     def execute(self, order: Order, book: LocalBook) -> MatchResult:
+        result = self.match(order, book)
+        self.consume(result.fills)
+        return result
+
+    def consume(self, fills: tuple[Fill, ...]) -> None:
+        if self.shadow_consumption:
+            for fill in fills:
+                key = (fill.symbol, fill.side, fill.price)
+                self._shadow[key] = self._shadow.get(key, 0) + fill.quantity
+
+    def match(self, order: Order, book: LocalBook) -> MatchResult:
+        """Plan fills against available depth without consuming it."""
         if order.symbol != book.symbol:
             raise ValueError(f"order symbol {order.symbol} does not match book {book.symbol}")
         if not book.valid:
@@ -84,9 +96,6 @@ class TakerMatcher:
                 continue
             fills.append(Fill(order.order_id, order.symbol, order.side, price, quantity))
             remaining -= quantity
-            if self.shadow_consumption:
-                key = (order.symbol, order.side, price)
-                self._shadow[key] = self._shadow.get(key, 0) + quantity
             if remaining == 0:
                 break
         if order.order_type in {"Market", "IOC", "FOK"} or order.order_type == "Limit":

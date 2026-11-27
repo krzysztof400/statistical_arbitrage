@@ -173,8 +173,6 @@ def test_invalid_book_rejects_and_event_budget_bounds_feedback_loop():
         BacktestRunner(Loop, instruments=INST, max_events=10).run([market()])
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="A position overflow on a later level leaves earlier fills booked")
 def test_failed_multilevel_fok_preserves_account_and_depth():
     from backtester.core import Fill
 
@@ -182,12 +180,22 @@ def test_failed_multilevel_fok_preserves_account_and_depth():
     ex.books["X"].apply(market(asks=((101, 1), (102, 1))).payload)
     ex.account.apply_fill(Fill("seed", "X", "Buy", 100, 2**63 - 2))
     before = ex.account.snapshot()
-    try:
-        updates = ex.place(Order("overflow", "X", "Buy", 2, "FOK", 102), 10)
-    except ValueError as exc:
-        assert "position overflow" in str(exc)
-    else:
-        assert not updates[0].accepted
+    rejected, = ex.place(Order("overflow", "X", "Buy", 2, "FOK", 102), 10)
+    assert not rejected.accepted and rejected.reason == "position overflow"
     assert ex.account.snapshot() == before
     retry = ex.place(Order("fits", "X", "Buy", 1, "FOK", 101), 11)
     assert retry[-1].status == "Filled"
+
+
+def test_overflowing_amend_preserves_resting_order_and_available_depth():
+    from backtester.core import Fill
+
+    ex = exchange()
+    ex.books["X"].apply(market(asks=((101, 1), (102, 1))).payload)
+    ex.account.apply_fill(Fill("seed", "X", "Buy", 100, 2**63 - 2))
+    original, = ex.place(Order("bid", "X", "Buy", 2, "Limit", 99), 10)
+    before = ex.account.snapshot()
+    rejected, = ex.amend("bid", 11, price=102)
+    assert not rejected.accepted and rejected.reason == "position overflow"
+    assert ex.account.snapshot() == before and ex.orders["bid"] == original
+    assert ex.amend("bid", 12, price=101, quantity=1)[-1].status == "Filled"

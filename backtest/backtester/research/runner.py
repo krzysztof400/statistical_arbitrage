@@ -241,7 +241,9 @@ class BacktestRunner:
             if isinstance(update, Fill):
                 self._fills.append(update)
                 decision_time, mid = self._decisions.get(update.order_id, (None, None))
+                book = self.exchange_books[update.symbol]
                 self._report_fills.append({**value(update), "time_ns": self.now_ns,
+                                           "execution_mid": Fraction(book.best_bid + book.best_ask, 2),
                                            "decision_time_ns": decision_time, "decision_mid": mid})
             else:
                 self._updates.append(update)

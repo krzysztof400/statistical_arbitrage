@@ -102,7 +102,7 @@ class MarketValuation:
             self._expiry(now)
         if update.funding_rate is not None:
             state.rate, state.rate_time = update.funding_rate, now
-        if update.next_funding_ns is not None:
+        if self.funding.mode == "ticker" and update.next_funding_ns is not None:
             if state.next_time is not None and state.next_time != update.next_funding_ns and state.next_time > now:
                 self.pending.discard((update.symbol, state.next_time))
             state.next_time = update.next_funding_ns

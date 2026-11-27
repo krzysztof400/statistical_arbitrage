@@ -30,7 +30,6 @@ class HourlyWriterTests(unittest.TestCase):
             self.assertEqual(gzip.decompress(files[1].read_bytes()),
                              b'3600000000000\t{"seq":1}\n3600000000001\t{"seq":2}\n')
 
-    @unittest.expectedFailure
     def test_last_nanosecond_of_hour_stays_in_current_file(self):
         with TemporaryDirectory() as directory:
             writer = HourlyWriter(directory)

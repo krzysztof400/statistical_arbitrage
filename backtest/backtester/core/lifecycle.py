@@ -143,9 +143,9 @@ class OrderExchange(TakerExchange):
                 raise ValueError(reason)
         except ValueError as exc:
             return (self._failure(old.order, now, str(exc), "amend"),)
-        result = self.matcher.execute(residual, book)
-        for fill in result.fills:
-            self.account.apply_fill(fill)
+        result = self._execute(residual, book)
+        if result.rejected:
+            return (self._failure(old.order, now, result.reason, "amend"),)
         del self.resting[order_id]
         filled = old.filled + sum(f.quantity for f in result.fills)
         update = OrderUpdate(replacement, "Filled" if not result.remaining else
@@ -186,11 +186,14 @@ class OrderExchange(TakerExchange):
                 resting.remaining += quantity
                 return self.cancel(old.order_id, now, reason="reduce-only exposure changed", internal=True)
         reason = self.risk_reason(replace(old.order, quantity=quantity))
+        if not reason:
+            try:
+                self.account.apply_fills(fills)
+            except ValueError as exc:
+                reason = str(exc)
         if reason:
             resting.remaining += quantity
             return self.cancel(old.order_id, now, reason=reason, internal=True)
-        for fill in fills:
-            self.account.apply_fill(fill)
         update = replace(old, filled=old.filled + quantity, remaining=resting.remaining,
                          status="PartiallyFilled" if resting.remaining else "Filled", time_ns=now)
         self.orders[old.order_id] = update
@@ -206,17 +209,24 @@ class OrderExchange(TakerExchange):
         key = (trade.symbol, side, trade.price)
         self._traded[key] = self._traded.get(key, 0) + trade.quantity
         budget = trade.quantity
+        external_ahead = 0
         updates = []
         for resting in self._priority(trade.symbol):
             if resting.order.side != side:
                 continue
-            before = resting.remaining
-            volume = trade.quantity if self.fill_model.name == "queue" else budget
-            fills = self.fill_model.on_trade(resting, trade.side, trade.price, volume)
+            if budget == 0:
+                break
+            if self.fill_model.name == "queue":
+                if resting.order.price != trade.price:
+                    continue
+                # A later arrival cannot jump an earlier order when the
+                # displayed size falls between their placement times.
+                external_ahead = max(external_ahead, resting.queue_ahead)
+                resting.queue_ahead = external_ahead
+            # Later orders share the external queue, but lots already filled
+            # by an earlier order cannot advance the later order's queue.
+            fills = self.fill_model.on_trade(resting, trade.side, trade.price, budget)
             if fills:
-                used = min(budget, sum(f.quantity for f in fills))
-                resting.remaining = before - used
-                fills = (replace(fills[0], quantity=used),) if used else ()
                 feedback = self._maker_fill(resting, fills, now)
                 budget -= sum(f.quantity for f in feedback if isinstance(f, Fill))
                 updates.extend(feedback)

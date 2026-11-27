@@ -1,4 +1,4 @@
-"""Runner-independent v1 artifact writer and exact financial metrics.
+"""Runner-independent artifact writer and exact financial metrics.
 
 Adapters supply ordered exchange-time rows. Int64 times/prices/lots are Parquet
 integers; monetary values are reduced rational strings. JSON config is valid YAML.
@@ -15,9 +15,10 @@ import tempfile
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ..data.parser import INT64_MAX
 from ..data.serialization import canonical, sha256_file, value
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 SCHEMAS = {
     "orders": pa.schema([(n, t) for n, t in [
         ("time_ns", pa.int64()), ("order_id", pa.string()), ("symbol", pa.string()),
@@ -25,12 +26,12 @@ SCHEMAS = {
         ("order_type", pa.string()), ("reduce_only", pa.bool_()),
         ("status", pa.string()), ("action", pa.string()), ("accepted", pa.bool_()),
         ("filled", pa.int64()), ("remaining", pa.int64()), ("reason", pa.string()),
-        ("ret_code", pa.int64())]]),
+        ("ret_code", pa.int64()), ("rejected_values", pa.string())]]),
     "fills": pa.schema([(n, t) for n, t in [
         ("time_ns", pa.int64()), ("order_id", pa.string()), ("symbol", pa.string()),
         ("side", pa.string()), ("price", pa.int64()), ("quantity", pa.int64()),
         ("liquidity", pa.string()), ("decision_time_ns", pa.int64()),
-        ("decision_mid", pa.string())]]),
+        ("decision_mid", pa.string()), ("execution_mid", pa.string())]]),
     "equity": pa.schema([("time_ns", pa.int64()), ("cash", pa.string()),
                          ("equity", pa.string()), ("realized_pnl", pa.string()),
                          ("unrealized_pnl", pa.string()), ("fees", pa.string()), ("funding", pa.string())]),
@@ -125,8 +126,15 @@ def calculate_metrics(data, samples, interval_ns):
             slippage_weight += weight
         if row["liquidity"] == "maker" and symbol in mid_series:
             times, mids = mid_series[symbol]
-            at_fill = bisect_right(times, row["time_ns"]) - 1
-            base = mids[at_fill] if at_fill >= 0 else None
+            base = row.get("execution_mid")
+            if base is not None:
+                base = Fraction(base)
+            else:
+                # Older adapters lack the causal midpoint. A same-time book
+                # update could have occurred on either side of execution.
+                at_fill = bisect_right(times, row["time_ns"]) - 1
+                if at_fill >= 0 and times[at_fill] < row["time_ns"]:
+                    base = mids[at_fill]
             for horizon, acc in adverse.items():
                 target = row["time_ns"] + int(horizon) * 1_000_000_000
                 at_target = bisect_right(times, target) - 1
@@ -154,6 +162,21 @@ def calculate_metrics(data, samples, interval_ns):
             "slippage_notional_coverage": slippage_weight,
             "adverse_selection_bps": {h: {"mean": acc["sum"] / acc["weight"] if acc["weight"] else None,
                                              "observations": acc["observations"]} for h, acc in adverse.items()}}
+
+
+def _order_record(row):
+    if row["accepted"]:
+        return row
+    invalid = {}
+    record = row.copy()
+    for field in ("quantity", "price", "remaining"):
+        number = row.get(field)
+        if number is not None and (type(number) is not int or not -2**63 <= number <= INT64_MAX):
+            invalid[field] = str(number)
+            record[field] = None
+    if invalid:
+        record["rejected_values"] = canonical(invalid).decode().strip()
+    return record
 
 
 def write_report(directory, data: ReportData, *, provenance: dict,
@@ -187,7 +210,8 @@ def write_report(directory, data: ReportData, *, provenance: dict,
               "warnings": data.warnings}
     temporary = Path(tempfile.mkdtemp(prefix=".report-", dir=destination.parent))
     try:
-        for name, rows in (("orders", data.orders), ("fills", data.fills), ("equity", samples),
+        for name, rows in (("orders", [_order_record(row) for row in data.orders]),
+                           ("fills", data.fills), ("equity", samples),
                            ("book_gaps", data.quality["gaps"]), ("mids", data.mids)):
             table = pa.Table.from_pylist(value(rows), schema=SCHEMAS[name])
             pq.write_table(table, temporary / f"{name}.parquet", compression="NONE", use_dictionary=False,

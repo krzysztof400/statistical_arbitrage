@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from types import MappingProxyType
@@ -114,10 +114,24 @@ class LinearAccount:
         return price * quantity * self.instruments[symbol].scale
 
     def apply_fill(self, fill: Fill) -> None:
+        self._apply_fill(fill, self._positions[self._symbol(fill.symbol)])
+
+    def apply_fills(self, fills: tuple[Fill, ...]) -> None:
+        """Book all executions of a match atomically."""
+        if len(fills) == 1:
+            self.apply_fill(fills[0])
+            return
+        staged = {}
+        for fill in fills:
+            if fill.symbol not in staged:
+                staged[fill.symbol] = replace(self._positions[self._symbol(fill.symbol)])
+            self._apply_fill(fill, staged[fill.symbol])
+        self._positions.update(staged)
+
+    def _apply_fill(self, fill: Fill, state: _Position) -> None:
         notional = self.notional(fill.symbol, fill.price, fill.quantity)
         if fill.side not in ("Buy", "Sell") or fill.liquidity not in ("maker", "taker"):
             raise ValueError("invalid fill side/liquidity")
-        state = self._positions[fill.symbol]
         signed = fill.quantity if fill.side == "Buy" else -fill.quantity
         new_position = state.lots + signed
         if not -2**63 <= new_position <= INT64_MAX:

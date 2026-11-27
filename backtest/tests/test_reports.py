@@ -1,3 +1,4 @@
+from dataclasses import replace
 from fractions import Fraction
 import json
 
@@ -41,7 +42,7 @@ def test_report_artifacts_match_golden_account_and_decision_metrics(tmp_path):
     fills = pq.read_table(path / 'fills.parquet').to_pylist()
     assert fills == [dict(time_ns=SECOND+1, order_id='buy', symbol='X', side='Buy',
                           price=101, quantity=2, liquidity='taker', decision_time_ns=SECOND,
-                          decision_mid='100/1')]
+                          decision_mid='100/1', execution_mid='100/1')]
     equity = pq.read_table(path / 'equity.parquet').to_pylist()
     assert [row['time_ns'] for row in equity] == [SECOND, 2*SECOND, 3*SECOND]
     assert [row['equity'] for row in equity] == ['1000/1', '502899/500', '502899/500']
@@ -165,8 +166,6 @@ def test_raw_and_cached_fixture_runs_produce_identical_artifacts(tmp_path):
         assert file.read_bytes() == (tmp_path / 'cached' / file.name).read_bytes()
 
 
-@pytest.mark.xfail(strict=True, raises=OverflowError,
-                   reason="Rejected out-of-range quantities overflow the orders Parquet schema")
 def test_report_can_publish_after_rejecting_oversized_order(tmp_path):
     class Oversized(Strategy):
         def on_book(self, symbol, book):
@@ -180,10 +179,10 @@ def test_report_can_publish_after_rejecting_oversized_order(tmp_path):
     assert (row["order_id"], row["status"], row["reason"]) == (
         "oversized", "Rejected", reject.reason,
     )
+    assert row["quantity"] is None and row["remaining"] is None
+    assert json.loads(row["rejected_values"]) == {"quantity": str(2**63), "remaining": str(2**63)}
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="A later book at the fill timestamp replaces the causal fill-time mid")
 def test_maker_adverse_selection_uses_book_visible_at_exchange_execution():
     from test_simulation_models import Maker, trade
 
@@ -197,6 +196,11 @@ def test_maker_adverse_selection_uses_book_visible_at_exchange_execution():
     metrics = calculate_metrics(result.report, samples, SECOND)
     # The trade fills at mid 100. The subsequent book moves the mid to 98.
     assert metrics["adverse_selection_bps"]["1"] == {"mean": 200, "observations": 1}
+
+    legacy_fill = result.report.fills[0].copy()
+    del legacy_fill["execution_mid"]
+    legacy = replace(result.report, fills=(legacy_fill,))
+    assert calculate_metrics(legacy, samples, SECOND)["adverse_selection_bps"]["1"]["observations"] == 0
 
 
 def test_failed_parquet_write_leaves_destination_available_for_retry(tmp_path, monkeypatch):

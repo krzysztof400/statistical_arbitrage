@@ -301,14 +301,14 @@ config, with filesystem paths removed. The initial account, exact instrument/fee
 settings, seed, latency distributions, queue/funding/mark/margin policies, rate
 bucket startup state, event budget and end time are also recorded.
 
-Version 1 artifacts:
+Version 2 artifacts:
 
 | File | Contents |
 | --- | --- |
 | `config.resolved.yaml` | Canonical JSON (a YAML subset) of resolved startup settings |
 | `manifest.json` | Source/input provenance, seed, serializer versions and SHA-256 of every canonical artifact |
 | `orders.parquet` | Exchange-time lifecycle updates and rejected commands, including original order fields, status, action, cumulative filled/remainder and reason/code |
-| `fills.parquet` | Exchange execution time, order/symbol/side, integer price/lots, maker/taker, decision time and strategy-visible midpoint |
+| `fills.parquet` | Exchange execution time and midpoint, order/symbol/side, integer price/lots, maker/taker, decision time and strategy-visible midpoint |
 | `equity.parquet` | Fixed-frequency cash/equity, realized/unrealized PnL, fees and funding |
 | `book_gaps.parquet`, `quality.json` | Invalidations with time/reason/IDs and coverage, invalid durations and crossings |
 | `mids.parquet` | Exchange book midpoints and explicit invalidations for adverse-selection calculations |
@@ -320,7 +320,10 @@ Version 1 artifacts:
 Parquet schemas are declared in `research/reports.py`; even empty tables retain
 their types. Times/prices/lots are signed int64, amounts/midpoints are reduced
 `numerator/denominator` strings, unavailable values are null. Rows preserve causal
-order, including equal-time updates. Parquet serialization uses pinned PyArrow,
+order, including equal-time updates. For rejected orders, quantity, price and
+remaining values that cannot be represented as signed integers are stored as
+strings in the `rejected_values` JSON column. Their integer columns contain null.
+Parquet serialization uses pinned PyArrow,
 uncompressed pages, fixed row groups and no dictionaries/statistics. Canonical
 JSON uses sorted keys and compact UTF-8 with one trailing newline. Reproducibility
 requires the same source, Python/Arrow versions, input, config and seed. Host
@@ -347,7 +350,10 @@ Metrics definitions:
   Drawdown is maximum peak-to-trough fractional loss on these same samples.
   Missing/nonpositive sampled equity makes both risk metrics unavailable.
 - Maker adverse selection at 1/10/60 seconds is the signed adverse exchange-mid
-  move relative to the fill-time exchange mid in bps, weighted by filled lots.
+  move relative to the recorded execution midpoint in bps, weighted by filled lots.
+  For legacy adapter rows without that midpoint, the writer can use an earlier
+  book. A book at the same timestamp leaves execution order ambiguous, so the
+  writer excludes that observation.
   Midpoints carry forward until invalidated. Horizons beyond observed market
   coverage or with invalid/missing endpoint books are excluded, with counts.
   An extended configured end time does not create observed future coverage.
