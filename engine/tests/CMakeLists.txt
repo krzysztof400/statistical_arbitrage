@@ -1,9 +1,13 @@
-enable_testing()
-
-file(GLOB_RECURSE TEST_SOURCES "*.cpp")
-
-add_executable(tests ${TEST_SOURCES})
-
+add_executable(tests contract_test.cpp execution_test.cpp)
+target_compile_definitions(tests PRIVATE FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fixtures/contracts/v1")
 target_link_libraries(tests PRIVATE stat_arb_lib Catch2::Catch2WithMain)
-
-add_test(NAME AllTests COMMAND tests)
+add_test(NAME engine_contracts COMMAND tests "[contracts]")
+add_test(NAME engine_execution COMMAND tests "[execution]")
+add_test(NAME paper_reference COMMAND bot)
+add_test(NAME paper_threaded COMMAND bot --threaded)
+set_tests_properties(engine_contracts engine_execution paper_reference paper_threaded PROPERTIES LABELS correctness TIMEOUT 30)
+add_executable(queue_tests queue_test.cpp)
+target_link_libraries(queue_tests PRIVATE arb_options Threads::Threads Catch2::Catch2WithMain)
+target_include_directories(queue_tests PRIVATE ../src/include)
+add_test(NAME queue_correctness COMMAND queue_tests)
+set_tests_properties(queue_correctness PROPERTIES LABELS "correctness;spsc" FIXTURES_SETUP queue_verified TIMEOUT 60)

@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     python3 \
     ccache \
+    libgmp-dev \
+    libjsoncpp-dev \
     pkg-config \
     # tools for downloading files
     curl \

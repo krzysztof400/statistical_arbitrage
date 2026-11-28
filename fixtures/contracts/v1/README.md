@@ -1,8 +1,7 @@
 # Shared contract fixtures v1
 
 These are synthetic, hand-specified golden vectors for
-[`docs/contracts.md`](../../../docs/contracts.md), shared by Python and future
-C++ consumers. No credentials, recorded personal data or current exchange limits
+[`docs/contracts.md`](../../../docs/contracts.md), shared by the Python and C++ runtimes. No credentials, recorded personal data or current exchange limits
 are used. Files are ordinary UTF-8 JSON; load numbers exactly.
 
 | File | Required top-level fields and meaning |
@@ -70,4 +69,6 @@ runtime conformance as well:
 and compares all normalized fields, book observations and rejection codes through
 the production reader/parser/books. `test_accounting_contract.py` executes every
 action through the portfolio and compares exact checkpoint/position/totals, fees
-and display rounding. C++ runtime conformance remains E01 work.
+and display rounding. After building the C++ engine, run the same golden vectors
+through its normalizer, books and portfolio with
+`ctest --test-dir build/engine -R engine_contracts --output-on-failure` from the repository root.

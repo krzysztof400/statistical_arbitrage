@@ -1,0 +1,6 @@
+add_executable(queue_benchmark queue_benchmark.cpp)
+target_link_libraries(queue_benchmark PRIVATE stat_arb_lib)
+if(ARB_ENABLE_PERF_TESTS AND BUILD_TESTING)
+  add_test(NAME queue_measurement COMMAND queue_benchmark --output "${CMAKE_BINARY_DIR}/measurements")
+  set_tests_properties(queue_measurement PROPERTIES LABELS "performance;spsc" FIXTURES_REQUIRED queue_verified RUN_SERIAL TRUE TIMEOUT 60)
+endif()

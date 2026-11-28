@@ -5,27 +5,83 @@ the ordered roadmap, planning decisions and model handoff instructions.
 
 ## Native C++ setup
 
-Install CMake 3.28+, a C++20 compiler, Ninja and Git. Run from the repository root:
+On 64-bit Linux, install CMake 3.28+, a C++20 compiler, Ninja, Git, Python
+3.10+, pkg-config, GMP C++ and JsonCpp development headers. On Ubuntu the
+library packages are `libgmp-dev` and `libjsoncpp-dev`. From the repository root run
 
 ```sh
 cmake -S engine -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/engine --parallel 2
-ctest --test-dir build/engine --output-on-failure
+ctest --test-dir build/engine -L correctness --output-on-failure
 ./build/engine/src/bot
+./build/engine/src/bot --threaded --config engine/config/paper.json
+./build/engine/src/bot --build-info
 ```
 
-CMake fetches Catch2 **v3.7.0** from GitHub on first configuration; network access
-is required. To use an already downloaded copy of that version, add
-`-DFETCHCONTENT_SOURCE_DIR_CATCH2=/absolute/path/to/Catch2` when configuring.
-An installed Catch2 package alone does not bypass the current FetchContent setup.
-The example engine prints `It works: 42` and exits. CTest currently runs one mock
-strategy test executable; it is not a trading-engine integration suite.
+The paper fixture buys one AAAUSDT lot at 201 ticks. Both execution modes use the
+same strategy, book, risk and order handlers. The default run reports one fill,
+cash of `99.99989950` and midpoint equity of `99.99964950` USDT. Pair metadata,
+fixture order, limits, fees and snapshot times come from the startup JSON.
+The threaded mode accepts an optional integer `worker_cpu` in that file.
 
-For a clean build, choose a new directory (for example `build/engine-clean`) in
-all three CMake/CTest commands. Do not reuse a cache made with a different source
-path or compiler. Rebuild after source changes. For Release use a separate
-`build/engine-release` directory and `-DCMAKE_BUILD_TYPE=Release`; the library
-currently uses `-O3 -march=native -flto`, so its binary is host-specific.
+CTest exercises the shared v1 replay and accounting vectors, paper execution,
+recovery and concurrent queues. Test builds fetch Catch2 v3.7.0 on first
+configuration. To use a local checkout add
+`-DFETCHCONTENT_SOURCE_DIR_CATCH2=/absolute/path/to/Catch2`. Configure separate
+build directories with `-DARB_COMPILER_PROFILE=debug|sanitize|tsan|release|benchmark`.
+Release and benchmark executables target the build host's CPU.
+
+### Execution and recovery
+
+The paper mock fills a price-capped IOC order against available top-of-book lots
+and cancels the remainder. Both books must be valid and fresh. The execution
+owner reserves outstanding buy and sell exposure before dispatch and retains
+reservations through partial fills, cancellation and uncertain outcomes.
+It checks scaled instrument limits, position and aggregate notional, fees,
+leverage, marked loss from starting capital, request rate and reduce-only lots.
+
+`--checkpoint PATH` enables single-writer, atomically replaced and fsynced
+account snapshots. Each accepted command is durable before transport dispatch.
+Startup and reconnect require an authoritative snapshot covering the last command
+sequence, all local order IDs, cumulative executions, positions, cost basis
+and cash. Missing outcomes leave admission closed. The sample mock starts with
+an empty remote account, so pointing it at a previously traded checkpoint
+reports a reconciliation mismatch. The engine library accepts the full remote
+snapshot and missing attributed executions for recovery.
+
+The threaded runtime has one ingress producer and one owner of strategy,
+execution and account state. Full ingress rejects the unpublished event, latches
+the fault and drains admitted feedback. Normal end-of-input drains accepted work.
+Operator shutdown suppresses queued commands, joins the worker and reports
+outstanding orders. Paper checkpoints and exact arithmetic prioritize correctness.
+Live transport, simulator lockstep and fixed-pair signals have separate roadmap gates.
+
+### Queue benchmark
+
+Measure a compiled variant after its ThreadSanitizer and native FIFO, wraparound,
+concurrency and shutdown checks have passed. From the repository root run
+
+```sh
+python3 engine/bench/run_variant.py spsc --build-root build/variants --output build/results
+```
+
+Choose `spsc`, `legacy_spsc` or `mutex`. The optimized ring defaults to
+acquire/release ordering, 64-byte alignment, cached indices, mask indexing,
+pause wait, capacity 4096 and 64-byte messages. Use `--define ARB_MEMORY_ORDER=seq_cst`
+or another supported compile-time option for a separate build. The baseline
+ring is identified by source SHA-256
+`017fbb0f190b64248ec9e2543e5ca3256d668719928474ae2f0cb0060b0a1e81`.
+The mutex queue provides the same bounded FIFO and close/drain semantics.
+Each invocation archives verification logs, raw latency samples, histogram,
+percentiles, throughput, full/empty attempts, CPU placement and build identity.
+Use `--producer-cpu`, `--consumer-cpu`, `--messages` and `--warmup` for the
+closed-loop workload. The runner also accepts `--catch2-source` for offline builds.
+
+For CTest orchestration configure a benchmark build with
+`-DARB_ENABLE_PERF_TESTS=ON`, build it, then run
+`ctest --test-dir <build-dir> -L performance -j 1 --output-on-failure`.
+This runs the native queue correctness prerequisite and writes a new result
+directory under `<build-dir>/measurements/` on each invocation.
 
 ## Python backtester setup
 
@@ -47,7 +103,7 @@ uv commands (choose an unused path).
 See [backtester usage](backtest/README.md) and [shared contracts](docs/contracts.md).
 The recorder has a separate Python 3.13+ environment and lockfile; see its
 [README](misc/datarecorder/README.md). Its WebSocket dependency is not required
-for offline tests. Python tooling is not installed by the C++ Docker image.
+for offline tests. The C++ image includes Python for build metadata. Install uv separately for the backtester.
 
 ## Docker and VS Code
 

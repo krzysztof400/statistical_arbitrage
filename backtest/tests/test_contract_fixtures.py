@@ -1,7 +1,7 @@
 """Independent consistency checks for shared golden data.
 
 Runtime conformance lives in test_replay_contract and test_accounting_contract;
-C++ runtime conformance remains E01 work.
+The C++ engine_contracts CTest consumes the same golden vectors.
 """
 from decimal import Decimal, ROUND_HALF_EVEN
 from fractions import Fraction

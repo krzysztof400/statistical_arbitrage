@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "mode": "paper",
+  "venue": "bybit",
+  "category": "linear",
+  "instruments": [
+    {"symbol":"AAAUSDT","quote_coin":"USDT","settle_coin":"USDT","tick_size":"0.5","qty_step":"0.001"},
+    {"symbol":"BBBUSDT","quote_coin":"USDT","settle_coin":"USDT","tick_size":"0.25","qty_step":"0.1"}
+  ],
+  "initial_cash":"100", "maker_bps":"-1", "taker_bps":"10",
+  "risk":{"max_order":10,"max_position":20,"max_age_ns":1000000,"requests_per_second":10,
+          "max_order_notional":"10","max_gross":"30","max_loss":"5","leverage":"1"},
+  "fixture_order":{"id":"paper-1","symbol":"AAAUSDT","side":"Buy","price":201,"lots":1},
+  "snapshots":[
+    {"symbol":"BBBUSDT","time_ns":1000,"bid":[40,2],"ask":[41,2]},
+    {"symbol":"AAAUSDT","time_ns":1001,"bid":[200,3],"ask":[201,4]}
+  ]
+}

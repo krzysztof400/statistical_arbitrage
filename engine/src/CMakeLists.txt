@@ -1,19 +1,7 @@
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "lib/*.cpp")
-
-set(PERFORMANCE_FLAGS -O3 -march=native -flto)
-
-add_library(stat_arb_lib STATIC ${SOURCES})
-
-target_compile_options(stat_arb_lib PRIVATE 
-    $<$<CONFIG:Release>:${PERFORMANCE_FLAGS}>
-)
-
-target_link_options(stat_arb_lib PRIVATE $<$<CONFIG:Release>:-flto>)
-
-target_include_directories(stat_arb_lib PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-)
-
+add_library(stat_arb_lib STATIC lib/domain.cpp lib/replay.cpp lib/execution.cpp lib/paper.cpp lib/strategy.cpp lib/build_info.cpp lib/affinity.cpp)
+add_dependencies(stat_arb_lib build_identity)
+target_include_directories(stat_arb_lib PUBLIC include)
+target_link_libraries(stat_arb_lib PUBLIC arb_options PkgConfig::GMP PkgConfig::JSONCPP Threads::Threads)
 add_executable(bot main.cpp)
-
 target_link_libraries(bot PRIVATE stat_arb_lib)
+target_compile_definitions(bot PRIVATE DEFAULT_PAPER_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/../config/paper.json")

@@ -1,19 +1,23 @@
 cmake_minimum_required(VERSION 3.28)
-
-project(statistical_arbitrage)
-
+project(statistical_arbitrage LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+include(CTest)
+find_package(Threads REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GMP REQUIRED IMPORTED_TARGET gmpxx)
+pkg_check_modules(JSONCPP REQUIRED IMPORTED_TARGET jsoncpp)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 
-enable_testing()
-
-include(FetchContent)
-FetchContent_Declare(
-  Catch2
-  GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-  GIT_TAG        v3.7.0
-)
-FetchContent_MakeAvailable(Catch2)
-
+include(cmake/profiles.cmake)
 add_subdirectory(src)
-add_subdirectory(tests)
+add_subdirectory(bench)
+if(BUILD_TESTING)
+  include(FetchContent)
+  FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.7.0)
+  FetchContent_MakeAvailable(Catch2)
+  add_subdirectory(tests)
+endif()
