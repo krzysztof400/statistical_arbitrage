@@ -11,6 +11,13 @@ struct Market {
     BookUpdate update;
     Integer time{};
 };
+struct BookReset {
+    std::string symbol;
+    Integer time;
+};
+struct Timer {
+    Integer time;
+};
 struct OrderReport {
     std::string id;
     State state;
@@ -44,7 +51,7 @@ struct CancelReject {
     std::uint64_t sequence;
 };
 using Input = std::variant<Market, Fill, OrderReport, Timeout, Disconnect, std::unique_ptr<AccountSnapshot>,
-                           CreateRequest, CancelRequest, AmendRequest, AmendAck, CancelReject>;
+                           CreateRequest, CancelRequest, AmendRequest, AmendAck, CancelReject, BookReset, Timer>;
 
 class Transport {
   public:

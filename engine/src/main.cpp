@@ -1,6 +1,7 @@
 #include "build_info.hpp"
 #include "paper.hpp"
 #include "replay.hpp"
+#include "replay_transport.hpp"
 #include <iostream>
 
 using namespace arb;
@@ -20,10 +21,21 @@ Level level(const Json::Value &v) {
         throw std::invalid_argument("expected [price,lots]");
     return {integer(v[0]), integer(v[1])};
 }
+std::unique_ptr<Strategy> make_strategy(const Json::Value &c, bool replay) {
+    const auto &o = c["fixture_order"];
+    if (o["side"] != "Buy" && o["side"] != "Sell")
+        throw std::invalid_argument("invalid side");
+    Intent order{o["id"].asString(), o["symbol"].asString(), o["side"] == "Buy" ? Side::Buy : Side::Sell,
+                 integer(o["price"]), integer(o["lots"]), replay && o.get("reduce_only", false).asBool()};
+    auto order_type = o.get("order_type", "IOC").asString();
+    if (replay && order_type != "IOC" && order_type != "Limit" && order_type != "PostOnly")
+        throw std::invalid_argument("unsupported replay fixture order type");
+    return std::make_unique<FixtureStrategy>(order, replay && o.isMember("timer_ns"), !replay || order_type == "IOC");
+}
 } // namespace
 int main(int argc, char **argv) try {
     std::filesystem::path config = DEFAULT_PAPER_CONFIG, checkpoint;
-    bool threaded = false;
+    bool threaded = false, replay = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--build-info") {
@@ -34,18 +46,22 @@ int main(int argc, char **argv) try {
             config = argv[++i];
         else if (arg == "--checkpoint" && i + 1 < argc)
             checkpoint = argv[++i];
+        else if (arg == "--replay")
+            replay = true;
         else if (arg == "--threaded")
             threaded = true;
         else
             throw std::invalid_argument(
-                "usage: bot [--build-info] [--config FILE] [--checkpoint FILE] [--threaded]");
+                "usage: bot [--build-info] [--config FILE] [--checkpoint FILE] [--threaded] [--replay]");
     }
+    if (replay && (threaded || !checkpoint.empty()))
+        throw std::invalid_argument("replay requires a fresh synchronous session");
     auto c = load_json(config);
-    if (c["mode"] != "paper")
+    if (c["mode"] != (replay ? "replay" : "paper"))
         throw std::invalid_argument("unsupported engine mode");
     auto instruments = read_instruments(c);
     if (instruments.size() != 2)
-        throw std::invalid_argument("paper fixture requires two symbols");
+        throw std::invalid_argument("engine requires two symbols");
     auto &r = c["risk"];
     Limits limits{integer(r["max_order"]),        integer(r["max_position"]),
                   integer(r["max_age_ns"]),       integer(r["requests_per_second"]),
@@ -56,17 +72,16 @@ int main(int argc, char **argv) try {
     AccountSnapshot remote{portfolio.cash(), {}, {}};
     for (auto &[s, m] : instruments)
         remote.positions[s] = {};
+    auto strategy = make_strategy(c, replay);
     Execution execution(std::move(portfolio), limits, checkpoint);
-    auto &o = c["fixture_order"];
-    if (o["side"] != "Buy" && o["side"] != "Sell")
-        throw std::invalid_argument("invalid side");
-    Intent order{o["id"].asString(), o["symbol"].asString(), o["side"] == "Buy" ? Side::Buy : Side::Sell,
-                 integer(o["price"]), integer(o["lots"])};
-    FixtureStrategy strategy(order);
-    PaperTransport transport;
-    Session session(execution, strategy, transport);
     if (!execution.reconcile(remote))
         throw std::runtime_error(execution.reason());
+    if (replay) {
+        run_replay(execution, *strategy, std::cin, std::cout);
+        return 0;
+    }
+    PaperTransport transport;
+    Session session(execution, *strategy, transport);
     std::unique_ptr<Runtime<>> runtime;
     int worker_cpu = -1;
     if (c.isMember("worker_cpu")) {

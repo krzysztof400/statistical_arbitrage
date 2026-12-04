@@ -24,7 +24,7 @@ Implemented:
 - Validated delayed research runner with immutable order states, ack/fill latency,
   timers, cancel/amend, resting remainders and end-of-data cancellation
 
-Not yet implemented from `plan.md`: sweeps and Bybit-compatible REST/WebSocket server mode. Walk-forward fitting is deferred. Margin is a simplified configured model, without exchange risk tiers.
+Actual-engine fixture replays, parameter sweeps and a stepped REST/WebSocket fixture are available below. Walk-forward fitting is deferred. Margin uses a simplified configured model.
 
 ## Setup
 
@@ -391,3 +391,70 @@ Keep the history reviewable by separating changes by responsibility:
    - `configs/latency/*`, `docs/assumptions.md`, `backtest/README.md`
 
 Because these files are currently uncommitted or already grouped in broad commits, use `git add <paths>` for each group and create the commits in dependency order. Do not use `git add .` if you want to preserve those boundaries.
+
+## Replay the C++ engine
+
+Build `bot` using the root README instructions, then run from the repository root.
+Set the pair, scales, startup risk limits, and fixture order in
+[`configs/engine-replay.json`](configs/engine-replay.json). Pass recording paths in
+acquisition order. Only the configured pair is retained from multi-symbol recordings.
+Supply `--initial-session clipped` for a recording that starts
+inside an existing session.
+
+```sh
+backtest/.venv/bin/python -m backtester.research.engine_replay \
+  --engine build/engine/src/bot --config backtest/configs/engine-replay.json \
+  --output /tmp/arb-engine-run /path/to/recording.jsonl.gz
+```
+
+The Python simulator schedules delivery, commands, and private feedback. The C++
+process applies book snapshots and deltas, runs the configured strategy, checks risk
+and applies exchange feedback. A barrier and per-channel sequence acknowledgements
+fence each interaction. The runner compares final order states, fill count, cash,
+positions, cost bases and fees exactly. Open positions use the simulator's
+exchange-time valuation in the performance report. The output also contains
+`engine.json` with the engine's exact state and local valuation, decisions, startup
+config, executable hash and compiled build identity. The fixture strategy validates
+replay and execution. Its output is fixture PnL.
+
+Use `--matrix matrix.json` to replay the same timeline into a new subdirectory for
+each case. Cases can override `fixture_order`, `seed`, `fill_model`,
+`market_data_latency_ns`, `order_latency_ns`, `ack_latency_ns`, and `processing_ns`.
+
+```json
+[
+  {"name": "baseline"},
+  {"name": "virtual-load", "processing_ns": 200000, "order_latency_ns": 300000}
+]
+```
+
+`processing_ns` models the service time of each item on one virtual FIFO worker.
+Public deliveries, private feedback and timers wait behind earlier work. The
+strategy sees each item at completion. Exchange time continues independently. This
+models virtual queueing with a fixed service time. Measured load traces are handled
+by the later experiment milestone.
+
+### REST and WebSocket fixture
+
+The same simulator core can serve a local, manually stepped Bybit linear fixture.
+
+```sh
+backtest/.venv/bin/python -m backtester.server.replay \
+  --config backtest/configs/engine-replay.json /path/to/recording.jsonl.gz
+```
+
+Connect to `127.0.0.1:8765` and subscribe on `/v5/public/linear` and
+`/v5/private`. The latter accepts dummy auth and carries order, execution,
+position and wallet updates. The HTTP subset includes create, amend, cancel,
+cancel-all, order lookup, position list, wallet balance, instrument info and
+orderbook snapshots. Call `POST /replay/step` to apply the next normalized
+market event. A recorded public frame is forwarded verbatim after its last
+retained normalized event is applied. Order commands use the virtual time of the
+most recent step. One final step cancels resting remainders and reports completion.
+Use the subprocess command above for fenced engine results independent of host
+scheduling.
+
+Wire field shapes follow the documented linear subset. The fixture uses a single
+unified USDT account and synthetic order and execution IDs. See the [Bybit trade
+API](https://bybit-exchange.github.io/docs/v5/order/create-order) and [WebSocket
+API](https://bybit-exchange.github.io/docs/v5/ws/connect).

@@ -52,6 +52,7 @@ def iter_records(path: str | Path) -> Iterator[tuple[int, str]]:
 def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instrument], *,
                       sessions: Sequence[str] | None = None, initial_session: str | None = None,
                       diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1,
+                      select_instruments: bool = False,
                       max_records: int = 1_000_000, max_events: int = 2_000_000,
                       max_input_bytes: int = 256_000_000) -> tuple[NormalizedEvent, ...]:
     """Validate the whole offline dataset, reconstruct sessions, then sort once.
@@ -59,6 +60,8 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
     Explicit sessions require membership on every record. Overlapping physical
     copies must already map to the same logical source coordinate and session.
     Otherwise recorder order defines sessions; clipped input requires initial_session.
+    With instrument selection, public topics outside the selected metadata and
+    markers from sessions without selected events are omitted.
     """
     if type(schema_version) is not int or schema_version not in (1, 2):
         raise ValueError("unsupported schema_version")
@@ -89,11 +92,13 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
             if (record.recv_ns, record.message, record.session_order) != (old.recv_ns, old.message, old.session_order):
                 raise NormalizationError("conflicting_duplicate", source)
             # Parse copies too, but do not reconstruct an extra connection boundary.
-            diag.duplicates += len(parse_record(record.recv_ns, record.message, instruments, schema_version=schema_version))
+            diag.duplicates += len(parse_record(record.recv_ns, record.message, instruments, schema_version=schema_version,
+                                                    select_instruments=select_instruments))
             continue
         logical[source] = record
         try:
-            events = parse_record(record.recv_ns, record.message, instruments, source[1] - 1, schema_version=schema_version)
+            events = parse_record(record.recv_ns, record.message, instruments, source[1] - 1,
+                                  schema_version=schema_version, select_instruments=select_instruments)
         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
             raise NormalizationError(getattr(exc, "code", "malformed_message"), source, str(exc)) from exc
         if not events:
@@ -176,7 +181,7 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
         members = [e for e in retained if e.session_order == order]
         times = [e.time_ns for e in members if e.payload is not None]
         if not times:
-            if members:
+            if members and not select_instruments:
                 raise NormalizationError("unanchored_session", (members[0].file_order, members[0].line_no))
             continue
         bounds[order] = (min(times), max(times))
@@ -187,7 +192,7 @@ def normalize_records(records: Iterable[RawRecord], instruments: dict[str, Instr
             raise NormalizationError("session_time_overlap", (event.file_order, event.line_no))
         previous_max = end
     anchored = [replace(e, time_ns=bounds[e.session_order][0 if e.kind == "connected" else 1])
-                if e.payload is None else e for e in retained]
+                if e.payload is None else e for e in retained if e.session_order in bounds]
     result = tuple(sorted(anchored, key=lambda e: e.key))
     if len({e.key for e in result}) != len(result):
         raise ValueError("nonunique event key")
@@ -202,6 +207,7 @@ def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instr
                        sessions: Sequence[str] | None = None, initial_session: str | None = None,
                        source_mapping: Mapping[tuple[int, int], tuple[int, int, int]] | None = None,
                        diagnostics: ReplayDiagnostics | None = None, schema_version: int = 1,
+                       select_instruments: bool = False,
                        max_records: int = 1_000_000, max_events: int = 2_000_000,
                        max_input_bytes: int = 256_000_000,
                        max_line_bytes: int = 8_000_000) -> Iterator[NormalizedEvent]:
@@ -218,7 +224,7 @@ def iter_merged_events(paths: Sequence[str | Path], instruments: dict[str, Instr
                     yield RawRecord(recv, message, (file_order, line))
     yield from normalize_records(records(), instruments, sessions=sessions,
                                  initial_session=initial_session, diagnostics=diagnostics,
-                                 schema_version=schema_version, max_records=max_records,
+                                 select_instruments=select_instruments, schema_version=schema_version, max_records=max_records,
                                  max_events=max_events, max_input_bytes=max_input_bytes)
 
 

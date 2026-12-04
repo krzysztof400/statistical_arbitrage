@@ -174,14 +174,8 @@ class BacktestRunner:
                 raise RuntimeError("simulation event budget exceeded (possible zero-time loop)")
             if event.kind == "market":
                 self._market_event(event.payload)
-            elif event.kind == "deliver":
-                self._deliver(event.payload)
-            elif event.kind == "feedback":
-                self._delivered.append((self.now_ns, type(event.payload).__name__))
-                if isinstance(event.payload, Fill):
-                    self.strategy.on_fill(event.payload)
-                else:
-                    self.strategy.on_order_update(event.payload)
+            elif event.kind in ("deliver", "feedback", "timer", "strategy_work"):
+                self._strategy_event(event.kind, event.payload)
             elif event.kind == "order":
                 updates = self.exchange.place(event.payload, self.now_ns)
                 decision = self._command_decisions.pop(event.sequence)
@@ -197,8 +191,6 @@ class BacktestRunner:
                 if any(getattr(update, "accepted", False) for update in updates):
                     self._decisions[order_id] = decision
                 self._feedback(updates)
-            elif event.kind == "timer":
-                self.strategy.on_timer(event.payload)
             elif event.kind == "funding":
                 self.valuation.pay(event.payload, self.now_ns)
             elif event.kind == "valuation":
@@ -226,6 +218,20 @@ class BacktestRunner:
                          tuple(self._updates), self.status, tuple(self.valuation.warnings),
                          tuple(self.valuation.payments), self.exchange.fill_model.name,
                          self.funding_config.mode, report)
+
+    def _strategy_event(self, kind, payload):
+        if kind == "deliver":
+            self._deliver(payload)
+        elif kind == "timer":
+            self.strategy.on_timer(payload)
+        elif kind == "feedback":
+            self._delivered.append((self.now_ns, type(payload).__name__))
+            if isinstance(payload, Fill):
+                self.strategy.on_fill(payload)
+            else:
+                self.strategy.on_order_update(payload)
+        else:
+            raise RuntimeError(f"unknown strategy event: {kind}")
 
     def _record_equity(self):
         snapshot = self.account.snapshot()
@@ -267,7 +273,7 @@ class BacktestRunner:
                 self.matcher.reset_shadow(book.symbol)
                 self.exchange.invalidate(book.symbol)
                 self._mids.append({"time_ns": self.now_ns, "symbol": book.symbol, "mid": None})
-                self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
+                self._schedule_book(event.time_ns, book, None)
             self.valuation.disconnect(self.now_ns)
             return
         if event.kind == "ticker":
@@ -291,11 +297,17 @@ class BacktestRunner:
                 if self.risk and self.risk.liquidated():
                     return
                 self._feedback(self.exchange.on_book(update, old_bids, old_asks, self.now_ns))
-                self.events.push(self.md_channel.arrival(event.time_ns), "deliver", BookView.from_book(book))
+                self._schedule_book(event.time_ns, book, update)
             return
         if event.kind == "trade" and isinstance(event.payload, Trade):
             self._feedback(self.exchange.on_trade(event.payload, self.now_ns))
-            self.events.push(self.md_channel.arrival(event.time_ns), "deliver", event.payload)
+            self._schedule_trade(event.time_ns, event.payload)
+
+    def _schedule_trade(self, time_ns: int, trade: Trade) -> None:
+        self.events.push(self.md_channel.arrival(time_ns), "deliver", trade)
+
+    def _schedule_book(self, time_ns: int, book: LocalBook, update: BookUpdate | None) -> None:
+        self.events.push(self.md_channel.arrival(time_ns), "deliver", BookView.from_book(book))
 
     def _deliver(self, payload: object) -> None:
         self._delivered.append((self.now_ns, type(payload).__name__))

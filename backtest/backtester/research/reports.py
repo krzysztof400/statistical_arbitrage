@@ -54,6 +54,7 @@ class ReportData:
     status: str
     warnings: tuple[str, ...] = ()
     funding_payments: tuple = ()
+    engine: dict | None = None
 
 
 def fixed_equity(rows, interval_ns, end_ns, *, start_ns=0):
@@ -208,6 +209,8 @@ def write_report(directory, data: ReportData, *, provenance: dict,
               "invalid_book_ns": {s: str(q["invalid_ns"]) for s, q in data.quality["symbols"].items()},
               "crossed_book_count": sum(q["crossed_count"] for q in data.quality["symbols"].values()),
               "warnings": data.warnings}
+    if "evidence" in data.resolved_config:
+        header["evidence"] = metrics["evidence"] = data.resolved_config["evidence"]
     temporary = Path(tempfile.mkdtemp(prefix=".report-", dir=destination.parent))
     try:
         for name, rows in (("orders", [_order_record(row) for row in data.orders]),
@@ -219,6 +222,8 @@ def write_report(directory, data: ReportData, *, provenance: dict,
         json_files = {"config.resolved.yaml": data.resolved_config, "metrics.json": metrics,
                       "header.json": header, "account.json": data.account,
                       "quality.json": data.quality, "funding.json": data.funding_payments}
+        if data.engine is not None:
+            json_files["engine.json"] = data.engine
         for name, obj in json_files.items():
             (temporary / name).write_bytes(canonical(obj))
         manifest = {"schema_version": REPORT_VERSION, **provenance,

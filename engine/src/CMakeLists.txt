@@ -1,4 +1,4 @@
-add_library(stat_arb_lib STATIC lib/domain.cpp lib/replay.cpp lib/execution.cpp lib/paper.cpp lib/strategy.cpp lib/build_info.cpp lib/affinity.cpp)
+add_library(stat_arb_lib STATIC lib/domain.cpp lib/replay.cpp lib/replay_transport.cpp lib/execution.cpp lib/paper.cpp lib/strategy.cpp lib/build_info.cpp lib/affinity.cpp)
 add_dependencies(stat_arb_lib build_identity)
 target_include_directories(stat_arb_lib PUBLIC include)
 target_link_libraries(stat_arb_lib PUBLIC arb_options PkgConfig::GMP PkgConfig::JSONCPP Threads::Threads)

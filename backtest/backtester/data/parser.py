@@ -129,7 +129,8 @@ def parse_message(recv_ns: int, message: str | bytes, instruments: dict[str, Ins
 
 
 def parse_record(recv_ns: int, message: str | bytes, instruments: dict[str, Instrument],
-                 ordinal: int = 0, *, schema_version: int = 1) -> tuple[NormalizedEvent, ...]:
+                 ordinal: int = 0, *, schema_version: int = 1,
+                 select_instruments: bool = False) -> tuple[NormalizedEvent, ...]:
     if type(schema_version) is not int or schema_version not in (1, 2):
         raise ValueError("unsupported schema_version")
     checked_integer(recv_ns, label="recv_ns")
@@ -142,6 +143,11 @@ def parse_record(recv_ns: int, message: str | bytes, instruments: dict[str, Inst
     topic = raw.get("topic", "")
     if not isinstance(topic, str):
         return ()
+    if select_instruments:
+        parts = topic.split(".")
+        expected_parts = {"orderbook": 3, "publicTrade": 2, "tickers": 2}
+        if len(parts) == expected_parts.get(parts[0]) and parts[-1] not in instruments:
+            return ()
     if topic.startswith("tickers.") and schema_version == 2:
         data = raw.get("data")
         if len(topic.split(".")) != 2 or not isinstance(data, dict) or raw.get("type") not in ("snapshot", "delta"):

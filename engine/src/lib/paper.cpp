@@ -77,6 +77,22 @@ void Session::handle(Input input, std::stop_token stop) {
                 if (!intent || stop.stop_requested())
                     return;
                 create(*intent, event.time);
+            } else if constexpr (std::is_same_v<T, BookReset>) {
+                books_.erase(event.symbol);
+                BookView invalid;
+                execution_.book(event.symbol, invalid);
+                transport_.observe(Market{event.symbol, {}, event.time}, invalid);
+                if (!stop.stop_requested() && execution_.health() == Health::Ready) {
+                    auto intent = strategy_.on_book(event.symbol, invalid);
+                    if (intent && !stop.stop_requested())
+                        create(*intent, event.time);
+                }
+            } else if constexpr (std::is_same_v<T, Timer>) {
+                if (!stop.stop_requested() && execution_.health() == Health::Ready) {
+                    auto intent = strategy_.on_timer(event.time);
+                    if (intent && !stop.stop_requested())
+                        create(*intent, event.time);
+                }
             } else if constexpr (std::is_same_v<T, CreateRequest>) {
                 create(event.intent, event.now);
             } else if constexpr (std::is_same_v<T, CancelRequest>) {
