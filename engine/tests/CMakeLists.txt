@@ -14,7 +14,9 @@ set_tests_properties(queue_correctness PROPERTIES LABELS "correctness;spsc" FIXT
 if(ARB_ENABLE_BYBIT_TESTNET)
   add_executable(bybit_tests bybit_test.cpp bybit_stream_test.cpp)
   target_link_libraries(bybit_tests PRIVATE arb_bybit Catch2::Catch2WithMain)
-  add_test(NAME bybit_rest_contracts COMMAND bybit_tests "~[ws]")
+  add_test(NAME bybit_rest_contracts COMMAND bybit_tests "~[ws]~[private-ws]")
   add_test(NAME bybit_stream_contracts COMMAND bybit_tests "[ws]")
-  set_tests_properties(bybit_rest_contracts bybit_stream_contracts PROPERTIES LABELS "correctness;bybit" TIMEOUT 30)
+  add_test(NAME bybit_private_stream_contracts COMMAND bybit_tests "[private-ws]")
+  set_tests_properties(bybit_rest_contracts bybit_stream_contracts bybit_private_stream_contracts
+                       PROPERTIES LABELS "correctness;bybit" TIMEOUT 30)
 endif()

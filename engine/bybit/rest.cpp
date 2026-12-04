@@ -1,8 +1,7 @@
 #include "rest.hpp"
 #include "book_wire.hpp"
+#include "signing.hpp"
 #include <algorithm>
-#include <limits>
-#include <openssl/hmac.h>
 
 namespace arb::bybit {
 namespace {
@@ -45,27 +44,13 @@ void validate_symbol(std::string_view symbol) {
 std::vector<std::string> signed_get_headers(const std::string &query, const std::string &key,
                                             const std::string &secret, Integer utc_ms) {
     constexpr auto window = "5000";
-    if (key.empty() || !std::all_of(key.begin(), key.end(), [](unsigned char ch) {
-            return ch >= 33 && ch <= 126;
-        }) || secret.empty() || secret.size() > std::numeric_limits<int>::max() || utc_ms <= 0)
-        throw std::invalid_argument("invalid Bybit credentials or UTC time");
-
+    validate_credentials(key, secret);
+    if (utc_ms <= 0)
+        throw std::invalid_argument("invalid Bybit UTC time");
     const auto timestamp = std::to_string(utc_ms);
     const auto payload = timestamp + key + window + query;
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int length{};
-    if (!HMAC(EVP_sha256(), secret.data(), static_cast<int>(secret.size()),
-              reinterpret_cast<const unsigned char *>(payload.data()), payload.size(), digest, &length))
-        throw std::runtime_error("Bybit HMAC signing failed");
-    constexpr auto hex = "0123456789abcdef";
-    std::string signature;
-    signature.reserve(2 * length);
-    for (unsigned int i = 0; i < length; ++i) {
-        signature += hex[digest[i] >> 4];
-        signature += hex[digest[i] & 15];
-    }
     return {"X-BAPI-API-KEY: " + key, "X-BAPI-TIMESTAMP: " + timestamp,
-            std::string("X-BAPI-RECV-WINDOW: ") + window, "X-BAPI-SIGN: " + signature};
+            std::string("X-BAPI-RECV-WINDOW: ") + window, "X-BAPI-SIGN: " + hmac_sha256_hex(payload, secret)};
 }
 
 Json::Value rest_result(long http_status, const std::string &body) {

@@ -86,6 +86,13 @@ To check signed access to a unified wallet, supply a read-only testnet key via
 Use a synchronized system clock. This reports whether the wallet request
 succeeded. [Bybit V5 authentication](https://bybit-exchange.github.io/docs/v5/guide)
 
+To check private WebSocket access, use the same testnet credentials and run
+`./build/bybit/bybit/bybit_testnet --private-stream`. The probe confirms
+authentication, subscriptions to linear orders, executions, positions and wallet
+updates, and the first heartbeat reply. It reports row counts by topic from the
+successful connection. Zero rows are valid on an idle account.
+[Bybit V5 WebSocket authentication](https://bybit-exchange.github.io/docs/v5/ws/connect)
+
 ### Queue benchmark
 
 Measure a compiled variant after its ThreadSanitizer and native FIFO, wraparound,

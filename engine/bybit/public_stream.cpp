@@ -8,12 +8,7 @@ using namespace std::chrono_literals;
 constexpr auto subscribe_id = "book-subscription";
 constexpr auto heartbeat_id = "book-heartbeat";
 
-bool matches_request(const Json::Value &message, const char *id) {
-    // Linear acknowledgments can omit req_id or return an empty string.
-    return !message.isMember("req_id") || message["req_id"] == "" || message["req_id"] == id;
-}
-
-PublicBookResult run_session(PublicSocket &socket, const std::string &symbol,
+PublicBookResult run_session(StreamSocket &socket, const std::string &symbol,
                              const Instrument &instrument, unsigned attempt) {
     const auto topic = "orderbook.50." + symbol;
     Json::Value subscribe;
@@ -22,7 +17,7 @@ PublicBookResult run_session(PublicSocket &socket, const std::string &symbol,
     subscribe["args"].append(topic);
     socket.send(compact(subscribe));
 
-    const auto started = PublicSocket::Clock::now();
+    const auto started = StreamSocket::Clock::now();
     const auto ping_at = started + 20s;
     auto deadline = started + 10s;
     bool subscribed = false;
@@ -41,27 +36,20 @@ PublicBookResult run_session(PublicSocket &socket, const std::string &symbol,
             ping["req_id"] = heartbeat_id;
             socket.send(compact(ping));
             ping_sent = true;
-            deadline = PublicSocket::Clock::now() + 5s;
+            deadline = StreamSocket::Clock::now() + 5s;
             continue;
         }
 
-        Json::Value message;
-        try {
-            message = parse_json(*text);
-        } catch (const std::invalid_argument &) {
-            throw std::runtime_error("invalid Bybit WebSocket JSON");
-        }
-        if (!message.isObject())
-            throw std::runtime_error("invalid Bybit WebSocket message");
+        const auto message = parse_stream_message(*text);
 
         if (message["op"] == "subscribe") {
-            if (matches_request(message, subscribe_id)) {
+            if (matches_stream_request(message, subscribe_id)) {
                 if (message["success"] != true)
                     throw std::runtime_error("Bybit WebSocket subscription rejected");
                 subscribed = true;
             }
         } else if (message["op"] == "ping") {
-            if (ping_sent && matches_request(message, heartbeat_id)) {
+            if (ping_sent && matches_stream_request(message, heartbeat_id)) {
                 if (message["success"] != true || message["ret_msg"] != "pong")
                     throw std::runtime_error("Bybit WebSocket heartbeat rejected");
                 return result;
@@ -88,7 +76,7 @@ PublicBookResult run_session(PublicSocket &socket, const std::string &symbol,
 
 PublicBookResult probe_public_book(
     const std::string &symbol, const Instrument &instrument,
-    const std::function<std::unique_ptr<PublicSocket>(unsigned attempt)> &connect) {
+    const StreamConnector &connect) {
     validate_symbol(symbol);
     constexpr unsigned max_attempts = 3;
     for (unsigned attempt = 1; ; ++attempt) {
@@ -103,5 +91,9 @@ PublicBookResult probe_public_book(
                 throw;
         }
     }
+}
+
+PublicBookResult probe_testnet_stream(const std::string &symbol, const Instrument &instrument) {
+    return probe_public_book(symbol, instrument, testnet_connector(TestnetStream::PublicLinear));
 }
 } // namespace arb::bybit

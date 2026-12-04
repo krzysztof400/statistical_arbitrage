@@ -1,4 +1,4 @@
-#include "public_stream.hpp"
+#include "stream_socket.hpp"
 #include <array>
 #include <cerrno>
 #include <curl/curl.h>
@@ -11,7 +11,6 @@
 namespace arb::bybit {
 namespace {
 using namespace std::chrono_literals;
-constexpr auto endpoint = "wss://stream-testnet.bybit.com/v5/public/linear";
 constexpr std::size_t message_limit = 1024 * 1024;
 
 void check_curl(CURLcode code) {
@@ -19,7 +18,7 @@ void check_curl(CURLcode code) {
         throw std::runtime_error("Bybit WebSocket transport: " + std::string(curl_easy_strerror(code)));
 }
 
-class CurlPublicSocket final : public PublicSocket {
+class CurlStreamSocket final : public StreamSocket {
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle_{curl_easy_init(), curl_easy_cleanup};
     curl_socket_t socket_{CURL_SOCKET_BAD};
     std::string message_;
@@ -42,7 +41,7 @@ class CurlPublicSocket final : public PublicSocket {
     }
 
   public:
-    CurlPublicSocket() {
+    explicit CurlStreamSocket(const char *endpoint) {
         if (!handle_)
             throw std::runtime_error("unable to create a Bybit WebSocket request");
         const auto set = [this](CURLoption option, auto value) {
@@ -109,7 +108,7 @@ class CurlPublicSocket final : public PublicSocket {
 };
 } // namespace
 
-PublicBookResult probe_testnet_stream(const std::string &symbol, const Instrument &instrument) {
+StreamConnector testnet_connector(TestnetStream stream) {
     const auto *curl = curl_version_info(CURLVERSION_NOW);
     // Older versions cannot identify the type and end of received continuation frames.
     constexpr unsigned curl_8_15_0 = 0x080f00;
@@ -120,10 +119,30 @@ PublicBookResult probe_testnet_stream(const std::string &symbol, const Instrumen
         ++protocol;
     if (!*protocol)
         throw std::runtime_error("the Bybit WebSocket probe requires libcurl with wss enabled");
-    return probe_public_book(symbol, instrument, [](unsigned attempt) {
+    const auto *endpoint = stream == TestnetStream::Private
+        ? "wss://stream-testnet.bybit.com/v5/private"
+        : "wss://stream-testnet.bybit.com/v5/public/linear";
+    return [endpoint](unsigned attempt) {
         if (attempt > 1)
             std::this_thread::sleep_for(std::chrono::seconds(attempt - 1));
-        return std::make_unique<CurlPublicSocket>();
-    });
+        return std::make_unique<CurlStreamSocket>(endpoint);
+    };
+}
+
+Json::Value parse_stream_message(const std::string &text) {
+    Json::Value message;
+    try {
+        message = parse_json(text);
+    } catch (const std::invalid_argument &) {
+        throw std::runtime_error("invalid Bybit WebSocket JSON");
+    }
+    if (!message.isObject())
+        throw std::runtime_error("invalid Bybit WebSocket message");
+    return message;
+}
+
+bool matches_stream_request(const Json::Value &message, const char *request_id) {
+    // Acknowledgments can omit req_id or return an empty string.
+    return !message.isMember("req_id") || message["req_id"] == "" || message["req_id"] == request_id;
 }
 } // namespace arb::bybit

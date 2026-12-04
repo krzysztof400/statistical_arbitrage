@@ -1,4 +1,5 @@
 #include "rest.hpp"
+#include "private_stream.hpp"
 #include "public_stream.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -77,21 +78,35 @@ Json::Value level_json(arb::Level level) {
 } // namespace
 
 int main(int argc, char **argv) {
+    const bool private_stream = argc == 2 && std::string_view(argv[1]) == "--private-stream";
     const bool wallet = argc == 3 && std::string_view(argv[2]) == "--wallet";
     const bool stream = argc == 3 && std::string_view(argv[2]) == "--stream";
     if (argc != 2 && !wallet && !stream) {
-        std::cerr << "usage: bybit_testnet SYMBOL [--wallet | --stream]\n";
+        std::cerr << "usage: bybit_testnet SYMBOL [--wallet | --stream]\n"
+                     "       bybit_testnet --private-stream\n";
         return 2;
     }
     try {
-        const std::string symbol = argv[1];
-        arb::bybit::validate_symbol(symbol);
-        const auto *key = wallet ? std::getenv("BYBIT_TESTNET_API_KEY") : nullptr;
-        const auto *secret = wallet ? std::getenv("BYBIT_TESTNET_API_SECRET") : nullptr;
-        if (wallet && (!key || !*key || !secret || !*secret))
-            throw std::invalid_argument("set BYBIT_TESTNET_API_KEY and BYBIT_TESTNET_API_SECRET for --wallet");
+        const bool authenticated = wallet || private_stream;
+        const auto *key = authenticated ? std::getenv("BYBIT_TESTNET_API_KEY") : nullptr;
+        const auto *secret = authenticated ? std::getenv("BYBIT_TESTNET_API_SECRET") : nullptr;
+        if (authenticated && (!key || !*key || !secret || !*secret))
+            throw std::invalid_argument("set BYBIT_TESTNET_API_KEY and BYBIT_TESTNET_API_SECRET for authenticated probes");
 
         CurlRuntime curl;
+        if (private_stream) {
+            const auto result = arb::bybit::probe_testnet_private_stream(key, secret);
+            Json::Value output;
+            output["private_stream_access"] = true;
+            output["websocket_attempts"] = result.attempts;
+            for (const auto &[topic, rows] : result.rows_by_topic)
+                output["rows_by_topic"][topic] = Json::UInt64(rows);
+            std::cout << arb::compact(output) << '\n';
+            return 0;
+        }
+
+        const std::string symbol = argv[1];
+        arb::bybit::validate_symbol(symbol);
         const auto query = "category=linear&symbol=" + symbol;
         const auto instrument = arb::bybit::linear_instrument(get("/v5/market/instruments-info", query), symbol);
         Json::Value output;
