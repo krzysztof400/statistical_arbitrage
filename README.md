@@ -93,6 +93,19 @@ updates, and the first heartbeat reply. It reports row counts by topic from the
 successful connection. Zero rows are valid on an idle account.
 [Bybit V5 WebSocket authentication](https://bybit-exchange.github.io/docs/v5/ws/connect)
 
+### Bybit order command transport
+
+The optional Bybit build provides `arb::bybit::OrderTransport` for engine
+sessions. It sends signed testnet REST requests for one-way linear limit IOC
+orders, amendments and cancellations. Prices and quantities use the instrument's
+exact tick and lot sizes. A successful response leaves the command pending for
+private feedback. A lost or ambiguous reply moves the session into reconciliation.
+Symbol-scoped cancel-all also requires reconciliation.
+
+Run `ctest --test-dir build/bybit -R bybit_order_contracts --output-on-failure`
+to exercise the command path with offline responses. The probe CLI is read-only.
+[Bybit order API](https://bybit-exchange.github.io/docs/v5/order/create-order)
+
 ### Queue benchmark
 
 Measure a compiled variant after its ThreadSanitizer and native FIFO, wraparound,

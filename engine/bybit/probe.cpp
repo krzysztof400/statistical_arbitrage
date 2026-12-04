@@ -3,70 +3,14 @@
 #include "public_stream.hpp"
 #include <chrono>
 #include <cstdlib>
-#include <curl/curl.h>
+#include "http.hpp"
 #include <iostream>
-#include <memory>
 
 namespace {
-constexpr auto origin = "https://api-testnet.bybit.com";
-constexpr std::size_t response_limit = 1024 * 1024;
-
-struct CurlRuntime {
-    CurlRuntime() {
-        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
-            throw std::runtime_error("unable to initialize libcurl");
-    }
-    ~CurlRuntime() { curl_global_cleanup(); }
-};
-
-std::size_t append_response(char *data, std::size_t size, std::size_t count, void *target) {
-    // libcurl passes size = 1 for the write callback.
-    auto &body = *static_cast<std::string *>(target);
-    auto bytes = size * count;
-    if (bytes > response_limit - body.size())
-        return 0;
-    try {
-        body.append(data, bytes);
-    } catch (...) {
-        return 0;
-    }
-    return bytes;
-}
-
 Json::Value get(const std::string &path, const std::string &query,
                 const std::vector<std::string> &headers = {}) {
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> handle(curl_easy_init(), curl_easy_cleanup);
-    if (!handle)
-        throw std::runtime_error("unable to create a Bybit request");
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(nullptr, curl_slist_free_all);
-    for (const auto &header : headers) {
-        auto *next = curl_slist_append(list.get(), header.c_str());
-        if (!next)
-            throw std::runtime_error("unable to build Bybit request headers");
-        list.release();
-        list.reset(next);
-    }
-    auto set = [&](CURLoption option, auto value) {
-        if (curl_easy_setopt(handle.get(), option, value) != CURLE_OK)
-            throw std::runtime_error("unable to configure Bybit request");
-    };
-    const auto url = origin + path + '?' + query;
-    std::string body;
-    set(CURLOPT_URL, url.c_str());
-    set(CURLOPT_PROTOCOLS_STR, "https");
-    set(CURLOPT_FOLLOWLOCATION, 0L);
-    set(CURLOPT_HTTPHEADER, list.get());
-    set(CURLOPT_CONNECTTIMEOUT_MS, 3000L);
-    set(CURLOPT_TIMEOUT_MS, 10000L);
-    set(CURLOPT_WRITEFUNCTION, append_response);
-    set(CURLOPT_WRITEDATA, &body);
-    const auto status = curl_easy_perform(handle.get());
-    if (status != CURLE_OK)
-        throw std::runtime_error("Bybit transport: " + std::string(curl_easy_strerror(status)));
-    long http_status{};
-    if (curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &http_status) != CURLE_OK)
-        throw std::runtime_error("unable to read Bybit HTTP status");
-    return arb::bybit::rest_result(http_status, body);
+    const auto reply = arb::bybit::testnet_request(path + '?' + query, headers, nullptr);
+    return arb::bybit::rest_result(reply.status, reply.body);
 }
 
 Json::Value level_json(arb::Level level) {
@@ -93,7 +37,7 @@ int main(int argc, char **argv) {
         if (authenticated && (!key || !*key || !secret || !*secret))
             throw std::invalid_argument("set BYBIT_TESTNET_API_KEY and BYBIT_TESTNET_API_SECRET for authenticated probes");
 
-        CurlRuntime curl;
+        arb::bybit::initialize_testnet_http();
         if (private_stream) {
             const auto result = arb::bybit::probe_testnet_private_stream(key, secret);
             Json::Value output;

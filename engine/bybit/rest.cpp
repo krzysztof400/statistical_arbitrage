@@ -41,16 +41,21 @@ void validate_symbol(std::string_view symbol) {
         throw std::invalid_argument("expected an uppercase alphanumeric Bybit symbol");
 }
 
-std::vector<std::string> signed_get_headers(const std::string &query, const std::string &key,
+std::vector<std::string> signed_rest_headers(const std::string &payload_bytes, const std::string &key,
                                             const std::string &secret, Integer utc_ms) {
     constexpr auto window = "5000";
     validate_credentials(key, secret);
     if (utc_ms <= 0)
         throw std::invalid_argument("invalid Bybit UTC time");
     const auto timestamp = std::to_string(utc_ms);
-    const auto payload = timestamp + key + window + query;
+    const auto payload = timestamp + key + window + payload_bytes;
     return {"X-BAPI-API-KEY: " + key, "X-BAPI-TIMESTAMP: " + timestamp,
             std::string("X-BAPI-RECV-WINDOW: ") + window, "X-BAPI-SIGN: " + hmac_sha256_hex(payload, secret)};
+}
+
+std::vector<std::string> signed_get_headers(const std::string &query, const std::string &key,
+                                            const std::string &secret, Integer utc_ms) {
+    return signed_rest_headers(query, key, secret, utc_ms);
 }
 
 Json::Value rest_result(long http_status, const std::string &body) {
@@ -64,7 +69,7 @@ Json::Value rest_result(long http_status, const std::string &body) {
     }
     auto code = integer(envelope, "retCode");
     if (code != 0)
-        throw std::runtime_error("Bybit retCode " + std::to_string(code));
+        throw RestError(code);
     return field(envelope, "result", Json::objectValue);
 }
 
