@@ -148,9 +148,11 @@ class BacktestRunner:
         if self.end_time_ns is None:
             self.end_time_ns = inputs[-1].time_ns if inputs else 0
         checked_integer(self.end_time_ns, label="end time")
+        self.market_cutoff_ns = 0
         for event in inputs:
             if event.time_ns <= self.end_time_ns:
                 self.events.push(event.time_ns, "market", event)
+                self.market_cutoff_ns = event.time_ns
         self.valuation = MarketValuation(self.account, self.exchange_books, self.mark_policy,
                                          self.funding_config, self.events.push, self.end_time_ns)
         context = StrategyContext(_Gateway(self))

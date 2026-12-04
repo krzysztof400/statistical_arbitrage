@@ -24,7 +24,7 @@ Implemented:
 - Validated delayed research runner with immutable order states, ack/fill latency,
   timers, cancel/amend, resting remainders and end-of-data cancellation
 
-Actual-engine fixture replays, parameter sweeps and a stepped REST/WebSocket fixture are available below. Walk-forward fitting is deferred. Margin uses a simplified configured model.
+Actual-engine fixed-pair and fixture replays, parameter sweeps and a stepped REST/WebSocket fixture are available below. Walk-forward fitting is deferred. Margin uses a simplified configured model.
 
 ## Setup
 
@@ -433,6 +433,33 @@ Public deliveries, private feedback and timers wait behind earlier work. The
 strategy sees each item at completion. Exchange time continues independently. This
 models virtual queueing with a fixed service time. Measured load traces are handled
 by the later experiment milestone.
+
+### Fixed-pair strategy
+
+Use [the fixed-pair example config](configs/fixed-pair-replay.json) with the same
+command. Set the ordered symbols and instrument metadata for the recording,
+then supply the hedge ratio, spread center, thresholds, size, warmup, freshness,
+decision interval and unwind timeout. The example uses synthetic instruments.
+Each run keeps its startup parameters fixed. Matrix cases can override the
+`fixed_pair` object for independent runs.
+
+The engine computes `mid(A) - hedge_ratio * mid(B) - center` in USDT per contract
+unit from both fresh book midpoints. A spread at or below the negative entry
+threshold buys A and sells B. A spread at or above the positive entry threshold
+sells A and buys B. The engine converts A lots to contract quantity, multiplies
+by the hedge ratio and rounds down to whole B lots. Each leg uses a price-capped
+IOC order. A long spread exits at or above the negative exit threshold and a
+short spread exits at or below the positive exit threshold. Both use reduce-only
+IOC orders. An incomplete
+entry or exit disables new entries and triggers bounded attempts to flatten the
+remaining positions. After the last market timestamp, replay drains pending
+commands and feedback. Open positions retain their exchange-time valuation.
+
+Reports label these runs `fixed_pair_strategy` and label plumbing runs
+`execution_fixture`. The report samples equity from the first completed warmup
+and records the strategy phase, incomplete batches, unwind attempts and final
+marked exposure. Warmup can finish only while both books remain valid and fresh.
+An unfinished warmup produces an empty equity sample series.
 
 ### REST and WebSocket fixture
 

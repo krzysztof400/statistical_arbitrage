@@ -201,8 +201,10 @@ def write_report(directory, data: ReportData, *, provenance: dict,
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     horizon = data.resolved_config.get("report_end_ns", data.resolved_config["end_time_ns"])
-    start = data.quality["start_ns"] or 0
-    samples = fixed_equity(data.equity, equity_interval_ns, horizon, start_ns=start)
+    start = data.resolved_config.get("evaluation_start_ns", data.quality["start_ns"] or 0)
+    if type(equity_interval_ns) is not int or equity_interval_ns <= 0:
+        raise ValueError("equity interval must be a positive integer")
+    samples = [] if start is None else fixed_equity(data.equity, equity_interval_ns, horizon, start_ns=start)
     metrics = calculate_metrics(data, samples, equity_interval_ns)
     header = {"fill_model": data.resolved_config["fill_model"],
               "latency": data.resolved_config["latency"], "funding": data.resolved_config["funding"],
@@ -211,6 +213,19 @@ def write_report(directory, data: ReportData, *, provenance: dict,
               "warnings": data.warnings}
     if "evidence" in data.resolved_config:
         header["evidence"] = metrics["evidence"] = data.resolved_config["evidence"]
+    if header.get("evidence") == "fixed_pair_strategy":
+        exposure = {}
+        for symbol, position in data.account.positions.items():
+            inst = data.resolved_config["instruments"][symbol]
+            scale = Fraction(inst["tick_size"]) * Fraction(inst["qty_step"])
+            exposure[symbol] = (Fraction(0) if not position.position else None if position.mark_price is None
+                                else position.position * position.mark_price * scale)
+        metrics["final_exposure"] = {
+            "signed_notional_by_symbol": exposure,
+            "gross_notional": None if None in exposure.values() else sum(map(abs, exposure.values())),
+            "net_notional": None if None in exposure.values() else sum(exposure.values()),
+        }
+        header["strategy_outcome"] = data.engine["state"]["strategy"]
     temporary = Path(tempfile.mkdtemp(prefix=".report-", dir=destination.parent))
     try:
         for name, rows in (("orders", [_order_record(row) for row in data.orders]),
@@ -228,7 +243,7 @@ def write_report(directory, data: ReportData, *, provenance: dict,
             (temporary / name).write_bytes(canonical(obj))
         manifest = {"schema_version": REPORT_VERSION, **provenance,
                     "seed": data.resolved_config["seed"], "fill_model": header["fill_model"],
-                    "equity_start_ns": str(start), "equity_end_ns": str(horizon),
+                    "equity_start_ns": str(start) if start is not None else None, "equity_end_ns": str(horizon),
                     "serializer": {"python": platform.python_version(), "pyarrow": pa.__version__,
                                    "json": "utf8-sorted-compact-v1", "parquet": "uncompressed-v1"},
                     "artifacts": {p.name: sha256_file(p) for p in sorted(temporary.iterdir())}}

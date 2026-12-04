@@ -51,7 +51,7 @@ class _BookDelivery:
 
 
 class _EngineStrategy:
-    def __init__(self, process, fixture):
+    def __init__(self, process, fixture=None):
         self.process, self.fixture = process, fixture
         self.submitted, self.rejected = [], []
         self.fill_count = 0
@@ -59,9 +59,11 @@ class _EngineStrategy:
     def _exchange(self, channel, event):
         now = self.gateway.now()
         response = self.process.exchange(channel, now, event)
-        if "reject" in response:
+        if self.fixture is None:
+            self.rejected.extend({"time_ns": now, **row} for row in response.get("rejections", ()))
+        elif "reject" in response:
             self.rejected.append({"time_ns": now, "reason": response["reject"]})
-        order_type = self.fixture.get("order_type", "IOC")
+        order_type = "IOC" if self.fixture is None else self.fixture.get("order_type", "IOC")
         for command in response["commands"]:
             if command["action"] != "create":
                 raise EngineProtocolError(f"unexpected engine command: {command['action']}")
@@ -73,8 +75,11 @@ class _EngineStrategy:
 
     def on_start(self, context):
         self.gateway = context.gateway
-        self.build = self._exchange("control", {"kind": "start"})["build"]
-        if "timer_ns" in self.fixture:
+        start = {"kind": "start"}
+        if self.fixture is None:
+            start["market_cutoff_ns"] = self.gateway.runner.market_cutoff_ns
+        self.build = self._exchange("control", start)["build"]
+        if self.fixture is not None and "timer_ns" in self.fixture:
             self.gateway.set_timer("fixture", self.fixture["timer_ns"])
 
     def on_book_update(self, view, update, time_ns):
@@ -84,6 +89,8 @@ class _EngineStrategy:
             event = {"kind": "book", "symbol": view.symbol, "update_id": update.update_id,
                      "sequence": update.sequence, "snapshot": update.is_snapshot,
                      "bids": update.bids, "asks": update.asks}
+            if self.fixture is None:
+                event["exchange_time_ns"] = time_ns
         self._exchange("public", event)
 
     def on_trade(self, trade):
@@ -163,13 +170,20 @@ def run_engine_replay(binary, config, events, *, timeout=10, seed=0, market_data
     if config["mode"] != "replay":
         raise ValueError("engine config mode must be replay")
     instruments = read_engine_instruments(config)
-    fixture = config["fixture_order"]
-    if fixture.get("order_type", "IOC") not in FIXTURE_TYPES:
-        raise ValueError("unsupported replay fixture order type")
-    if fixture["symbol"] not in instruments or fixture["side"] not in ("Buy", "Sell") or not fixture["id"]:
-        raise ValueError("invalid replay fixture intent")
-    for key in ("price", "lots"):
-        checked_integer(fixture[key], minimum=1, label=key)
+    name = config.get("strategy", "fixture")
+    fixture = None
+    if name == "fixture" and "fixed_pair" not in config:
+        fixture = params = config["fixture_order"]
+        if fixture.get("order_type", "IOC") not in FIXTURE_TYPES:
+            raise ValueError("unsupported replay fixture order type")
+        if fixture["symbol"] not in instruments or fixture["side"] not in ("Buy", "Sell") or not fixture["id"]:
+            raise ValueError("invalid replay fixture intent")
+        for key in ("price", "lots"):
+            checked_integer(fixture[key], minimum=1, label=key)
+    elif name == "fixed_pair" and "fixture_order" not in config:
+        params = config["fixed_pair"]
+    else:
+        raise ValueError("unknown or conflicting engine strategy config")
     account = LinearAccount(config["initial_cash"], instruments=instruments,
                             maker_bps=config["maker_bps"], taker_bps=config["taker_bps"])
     binary = Path(binary).resolve(strict=True)
@@ -182,18 +196,21 @@ def run_engine_replay(binary, config, events, *, timeout=10, seed=0, market_data
             runner = _EngineRunner(
                 lambda: strategy, account=account, seed=seed, market_data_latency=market_data_latency,
                 order_latency=order_latency, ack_latency=ack_latency, end_time_ns=end_time_ns,
-                max_events=max_events, fill_model=fill_model, strategy_parameters=fixture, processing_ns=processing_ns,
+                max_events=max_events, fill_model=fill_model, strategy_parameters=params, processing_ns=processing_ns,
             )
             result = runner.run(events)
     _verify_state(strategy.state, runner, result)
     if sha256_file(binary) != binary_hash:
         raise EngineProtocolError("engine executable changed during replay")
-    evidence = "execution_fixture"
+    evidence = "fixed_pair_strategy" if fixture is None else "execution_fixture"
     engine = {"protocol_version": PROTOCOL_VERSION, "build": strategy.build, "evidence": evidence,
               "binary_sha256": binary_hash, "config": config, "state": strategy.state,
               "commands": strategy.submitted, "risk_rejections": strategy.rejected}
     resolved = {**result.report.resolved_config, "processing_ns": processing_ns,
-                "strategy": "fixture", "evidence": evidence}
+                "strategy": name, "evidence": evidence}
+    if fixture is None:
+        resolved["market_cutoff_ns"] = runner.market_cutoff_ns
+        resolved["evaluation_start_ns"] = strategy.state["strategy"]["evaluation_start_ns"]
     return replace(result, report=replace(result.report, resolved_config=resolved, engine=engine))
 
 
@@ -233,7 +250,12 @@ def main(argv=None):
         normalized_hash.update(canonical(event))
     provenance["normalized_sha256"] = normalized_hash.hexdigest()
     for case, destination in zip(matrix, destinations):
-        resolved = {**config, "fixture_order": {**config["fixture_order"], **case.get("fixture_order", {})}}
+        name = config.get("strategy", "fixture")
+        key = "fixed_pair" if name == "fixed_pair" else "fixture_order"
+        other = "fixture_order" if key == "fixed_pair" else "fixed_pair"
+        if other in case:
+            parser.error(f"matrix case cannot change strategy from {name}")
+        resolved = {**config, key: {**config[key], **case.get(key, {})}}
         latency = {name: LatencySpec(value_ns=checked_integer(case.get(name + "_ns", 0), label=name))
                    for name in ("market_data_latency", "order_latency", "ack_latency")}
         result = run_engine_replay(args.engine, resolved, events, **latency, seed=case.get("seed", 0),

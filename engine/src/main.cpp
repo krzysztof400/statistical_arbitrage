@@ -21,7 +21,26 @@ Level level(const Json::Value &v) {
         throw std::invalid_argument("expected [price,lots]");
     return {integer(v[0]), integer(v[1])};
 }
-std::unique_ptr<Strategy> make_strategy(const Json::Value &c, bool replay) {
+std::unique_ptr<Strategy> make_strategy(const Json::Value &c, const Instruments &instruments,
+                                        const Limits &limits, bool replay, bool checkpoint) {
+    auto strategy = c.get("strategy", "fixture");
+    if (strategy == "fixed_pair") {
+        if (checkpoint || c.isMember("fixture_order"))
+            throw std::invalid_argument("fixed_pair requires a fresh session and a single strategy config");
+        const auto &p = c["fixed_pair"];
+        const auto &symbols = p["symbols"];
+        if (!symbols.isArray() || symbols.size() != 2 || !symbols[0].isString() || !symbols[1].isString() ||
+            !instruments.contains(symbols[0].asString()) || !instruments.contains(symbols[1].asString()))
+            throw std::invalid_argument("expected two configured fixed-pair symbols");
+        return std::make_unique<FixedPairStrategy>(
+            PairConfig{{symbols[0].asString(), symbols[1].asString()}, money(p["hedge_ratio"]), money(p["center"]),
+                       money(p["entry_threshold"]), money(p["exit_threshold"]), integer(p["lots_a"]),
+                       integer(p["max_book_age_ns"]), integer(p["warmup_ns"]), integer(p["evaluation_interval_ns"]),
+                       integer(p["unwind_timeout_ns"])},
+            instruments, limits);
+    }
+    if (strategy != "fixture" || c.isMember("fixed_pair"))
+        throw std::invalid_argument("unknown or conflicting engine strategy config");
     const auto &o = c["fixture_order"];
     if (o["side"] != "Buy" && o["side"] != "Sell")
         throw std::invalid_argument("invalid side");
@@ -72,7 +91,7 @@ int main(int argc, char **argv) try {
     AccountSnapshot remote{portfolio.cash(), {}, {}};
     for (auto &[s, m] : instruments)
         remote.positions[s] = {};
-    auto strategy = make_strategy(c, replay);
+    auto strategy = make_strategy(c, instruments, limits, replay, !checkpoint.empty());
     Execution execution(std::move(portfolio), limits, checkpoint);
     if (!execution.reconcile(remote))
         throw std::runtime_error(execution.reason());
@@ -118,8 +137,12 @@ int main(int argc, char **argv) try {
     else
         result["equity"] = Json::nullValue;
     result["rejection"] = session.last_reject();
+    if (const auto status = strategy->pair_status()) {
+        result["strategy_phase"] = status->phase;
+        result["incomplete_batches"] = Json::UInt64(status->incomplete_batches);
+    }
     std::cout << compact(result) << '\n';
-    return execution.counters().fills && !execution.counters().faults ? 0 : 1;
+    return !execution.counters().faults && (strategy->pair_status() || execution.counters().fills) ? 0 : 1;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

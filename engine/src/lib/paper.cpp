@@ -33,6 +33,7 @@ void PaperTransport::send(const Intent &i, BookView v, Execution &execution) {
 }
 void Session::fault(const std::string &reason) {
     books_.clear();
+    strategy_.invalidate();
     transport_.reset();
     execution_.disconnect(reason);
 }
@@ -40,6 +41,7 @@ void Session::create(const Intent &intent, Integer now) {
     auto decision = execution_.submit(intent, now);
     if (!decision.accepted) {
         last_reject_ = decision.reason;
+        create_rejections_.emplace_back(intent.id, decision.reason);
         return;
     }
     try {
@@ -48,8 +50,11 @@ void Session::create(const Intent &intent, Integer now) {
         execution_.uncertain(intent.id);
     }
 }
-void Session::handle(Input input, std::stop_token stop) {
+void Session::handle(Input input, std::stop_token stop, std::optional<Integer> feedback_time, bool trading) {
     auto faults = execution_.counters().faults;
+    auto now = feedback_time;
+    bool book_event = false;
+    create_rejections_.clear();
     std::visit(
         [&](auto &&event) {
             using T = std::decay_t<decltype(event)>;
@@ -62,35 +67,40 @@ void Session::handle(Input input, std::stop_token stop) {
                 }
             }
             if constexpr (std::is_same_v<T, Market>) {
+                now = event.time;
+                book_event = true;
                 if (execution_.health() != Health::Ready)
                     return;
                 if (!execution_.portfolio().instruments().contains(event.symbol)) {
                     fault("unknown_symbol");
                     return;
                 }
-                auto view = books_[event.symbol].apply(event.update, event.time);
+                auto view = books_[event.symbol].apply(event.update, event.exchange_time.value_or(event.time));
                 execution_.book(event.symbol, view);
                 transport_.observe(event, view);
                 if (stop.stop_requested() || execution_.health() != Health::Ready)
                     return;
                 auto intent = strategy_.on_book(event.symbol, view);
-                if (!intent || stop.stop_requested())
+                if (!intent || stop.stop_requested() || !trading)
                     return;
                 create(*intent, event.time);
             } else if constexpr (std::is_same_v<T, BookReset>) {
+                now = event.time;
+                book_event = true;
                 books_.erase(event.symbol);
                 BookView invalid;
                 execution_.book(event.symbol, invalid);
                 transport_.observe(Market{event.symbol, {}, event.time}, invalid);
                 if (!stop.stop_requested() && execution_.health() == Health::Ready) {
                     auto intent = strategy_.on_book(event.symbol, invalid);
-                    if (intent && !stop.stop_requested())
+                    if (intent && !stop.stop_requested() && trading)
                         create(*intent, event.time);
                 }
             } else if constexpr (std::is_same_v<T, Timer>) {
+                now = event.time;
                 if (!stop.stop_requested() && execution_.health() == Health::Ready) {
                     auto intent = strategy_.on_timer(event.time);
-                    if (intent && !stop.stop_requested())
+                    if (intent && !stop.stop_requested() && trading)
                         create(*intent, event.time);
                 }
             } else if constexpr (std::is_same_v<T, CreateRequest>) {
@@ -139,9 +149,23 @@ void Session::handle(Input input, std::stop_token stop) {
             }
         },
         std::move(input));
+    if (now && !stop.stop_requested() && execution_.health() == Health::Ready) {
+        auto intents = strategy_.on_progress(*now, book_event, trading, StrategyAccount(execution_));
+        for (const auto &intent : intents) {
+            if (stop.stop_requested() || execution_.health() != Health::Ready)
+                break;
+            create(intent, *now);
+        }
+        if (!intents.empty() && execution_.health() == Health::Ready)
+            strategy_.on_progress(*now, false, false, StrategyAccount(execution_));
+    }
     if (execution_.counters().faults != faults) {
         books_.clear();
+        strategy_.invalidate();
         transport_.reset();
     }
+}
+void Session::finish_strategy(Integer now) {
+    strategy_.on_progress(now, false, false, StrategyAccount(execution_));
 }
 } // namespace arb

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "mode": "replay",
+  "venue": "bybit",
+  "category": "linear",
+  "instruments": [
+    {
+      "symbol": "AAAUSDT",
+      "quote_coin": "USDT",
+      "settle_coin": "USDT",
+      "tick_size": "0.5",
+      "qty_step": "0.001"
+    },
+    {
+      "symbol": "BBBUSDT",
+      "quote_coin": "USDT",
+      "settle_coin": "USDT",
+      "tick_size": "0.25",
+      "qty_step": "0.0025"
+    }
+  ],
+  "initial_cash": "100",
+  "maker_bps": "-1",
+  "taker_bps": "10",
+  "risk": {
+    "max_order": 10,
+    "max_position": 20,
+    "max_age_ns": 1000000000,
+    "requests_per_second": 10,
+    "max_order_notional": "10",
+    "max_gross": "30",
+    "max_loss": "5",
+    "leverage": "1"
+  },
+  "strategy": "fixed_pair",
+  "fixed_pair": {
+    "symbols": [
+      "AAAUSDT",
+      "BBBUSDT"
+    ],
+    "hedge_ratio": "2",
+    "center": "80",
+    "entry_threshold": "3",
+    "exit_threshold": "0.5",
+    "lots_a": 3,
+    "max_book_age_ns": 1000000000,
+    "warmup_ns": 500000000,
+    "evaluation_interval_ns": 100000000,
+    "unwind_timeout_ns": 500000000
+  }
+}

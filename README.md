@@ -53,8 +53,9 @@ The threaded runtime has one ingress producer and one owner of strategy,
 execution and account state. Full ingress rejects the unpublished event, latches
 the fault and drains admitted feedback. Normal end-of-input drains accepted work.
 Operator shutdown suppresses queued commands, joins the worker and reports
-outstanding orders. The fixture strategy also runs in deterministic simulator
-replay with virtual latency and execution reports. [Replay the C++ engine](backtest/README.md#replay-the-c-engine)
+outstanding orders. The fixed-pair strategy runs in fresh paper sessions and in
+deterministic simulator replay. The backtester instructions cover startup
+parameters, recovery and run artifacts. [Replay the C++ engine](backtest/README.md#replay-the-c-engine)
 
 ### Queue benchmark
 

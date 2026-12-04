@@ -75,14 +75,18 @@ class ReplayTransport final : public Transport {
     Json::Value take() { return std::exchange(commands_, Json::Value(Json::arrayValue)); }
 };
 
-Input public_event(const Json::Value &row, Integer time) {
+Input public_event(const Json::Value &row, Integer time, bool fixed_pair) {
     auto kind = string(row["kind"]);
     auto symbol = string(row["symbol"]);
     if (kind == "reset")
         return BookReset{symbol, time};
-    if (kind == "book")
+    if (kind == "book") {
+        auto exchange_time = fixed_pair || row.isMember("exchange_time_ns") ? number(row["exchange_time_ns"]) : time;
+        if (exchange_time > time)
+            throw std::invalid_argument("exchange book time exceeds delivery time");
         return Market{symbol, {number(row["update_id"]), number(row["sequence"]),
-                              boolean(row["snapshot"]), levels(row["bids"]), levels(row["asks"])}, time};
+                              boolean(row["snapshot"]), levels(row["bids"]), levels(row["asks"])}, time, exchange_time};
+    }
     throw std::invalid_argument("unknown public replay event");
 }
 
@@ -101,7 +105,7 @@ Input private_event(const Json::Value &row) {
     throw std::invalid_argument("unknown private replay event");
 }
 
-Json::Value summary(const Execution &owner) {
+Json::Value summary(const Execution &owner, const Strategy &strategy) {
     const auto &p = owner.portfolio();
     Json::Value result;
     result["cash"] = p.cash().get_str();
@@ -127,6 +131,15 @@ Json::Value summary(const Execution &owner) {
         row["fees"] = position.fees.get_str();
         row["realized_pnl"] = position.realized.get_str();
     }
+    if (const auto status = strategy.pair_status()) {
+        auto &row = result["strategy"];
+        row["phase"] = status->phase;
+        row["evaluation_start_ns"] = status->evaluation_start_ns ? Json::Value(Json::Int64(*status->evaluation_start_ns)) : Json::Value();
+        row["unwind_deadline_ns"] = status->unwind_deadline_ns ? Json::Value(Json::Int64(*status->unwind_deadline_ns)) : Json::Value();
+        row["incomplete_batches"] = Json::UInt64(status->incomplete_batches);
+        row["unwind_attempts"] = Json::UInt64(status->unwind_attempts);
+        row["invalid_or_stale_ns"] = Json::Int64(status->invalid_or_stale_ns);
+    }
     return result;
 }
 } // namespace
@@ -135,6 +148,8 @@ void run_replay(Execution &owner, Strategy &strategy, std::istream &input, std::
     ReplayTransport transport;
     Session session(owner, strategy, transport);
     Integer barrier = 0, time = 0;
+    std::optional<Integer> cutoff;
+    const bool fixed_pair = strategy.pair_status().has_value();
     std::map<std::string, Integer> fences{{"public", 0}, {"private", 0}, {"control", 0}};
     for (std::string line; std::getline(input, line);) {
         const auto request = parse_json(line);
@@ -154,20 +169,24 @@ void run_replay(Execution &owner, Strategy &strategy, std::istream &input, std::
         fence = sequence;
         auto rejected = owner.counters().rejected;
         bool stop = false;
+        bool trading = !cutoff || time <= *cutoff;
         Json::Value response;
         if (channel == "public")
-            session.handle(public_event(event, time));
+            session.handle(public_event(event, time, fixed_pair), {}, time, trading);
         else if (channel == "private")
-            session.handle(private_event(event));
+            session.handle(private_event(event), {}, time, trading);
         else {
             auto kind = string(event["kind"]);
             if (kind == "timer")
-                session.handle(Timer{time});
+                session.handle(Timer{time}, {}, time, trading);
             else if (kind == "stop") {
+                session.finish_strategy(time);
                 session.stop();
-                response["result"] = summary(owner);
+                response["result"] = summary(owner, strategy);
                 stop = true;
             } else if (kind == "start" && barrier == 1) {
+                if (fixed_pair)
+                    cutoff = number(event["market_cutoff_ns"]);
                 response["build"] = build_info();
             } else
                 throw std::invalid_argument("unknown replay control event");
@@ -182,6 +201,16 @@ void run_replay(Execution &owner, Strategy &strategy, std::istream &input, std::
         response["commands"] = transport.take();
         if (owner.counters().rejected != rejected)
             response["reject"] = session.last_reject();
+        if (fixed_pair && owner.counters().rejected != rejected) {
+            auto &rows = response["rejections"];
+            rows = Json::arrayValue;
+            for (const auto &[id, reason] : session.create_rejections()) {
+                Json::Value row;
+                row["id"] = id;
+                row["reason"] = reason;
+                rows.append(std::move(row));
+            }
+        }
         output << compact(response) << std::endl;
         if (!output)
             throw std::runtime_error("replay response could not be written");

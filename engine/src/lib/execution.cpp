@@ -295,7 +295,10 @@ Decision Execution::risk(const Intent &i, Integer now, bool amend) {
             (intent.side == Side::Buy ? buys : sells) += lots;
             if (intent.reduce_only)
                 (intent.side == Side::Buy ? reduce_buys : reduce_sells) += lots;
-            reserved += px * lots * meta.scale();
+            Money notional = px * lots * meta.scale();
+            if (!intent.reduce_only)
+                reserved += notional;
+            pending_fees += notional * fee_rate;
         };
         for (const auto &[id, o] : orders_) {
             if (o.intent.symbol != symbol || terminal(o.state))
@@ -309,7 +312,6 @@ Decision Execution::risk(const Intent &i, Integer now, bool amend) {
         if (Money(pos) + buys > limits_.max_position || Money(pos) - sells < -limits_.max_position)
             return reject("position_limit");
         gross += abs(Money(pos)) * mark * meta.scale() + reserved;
-        pending_fees += reserved * fee_rate;
     }
     if (gross > limits_.max_gross || gross / limits_.leverage + pending_fees > *equity)
         return reject("gross_or_margin_limit");

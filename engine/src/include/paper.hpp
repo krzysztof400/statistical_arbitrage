@@ -10,6 +10,7 @@ struct Market {
     std::string symbol;
     BookUpdate update;
     Integer time{};
+    std::optional<Integer> exchange_time{};
 };
 struct BookReset {
     std::string symbol;
@@ -80,16 +81,20 @@ class Session {
     Transport &transport_;
     std::map<std::string, Book> books_;
     std::string last_reject_;
+    std::vector<std::pair<std::string, std::string>> create_rejections_;
     std::uint64_t suppressed_{};
     void create(const Intent &intent, Integer now);
 
   public:
     Session(Execution &execution, Strategy &strategy, Transport &transport)
         : execution_(execution), strategy_(strategy), transport_(transport) {}
-    void handle(Input event, std::stop_token stop = {});
+    void handle(Input event, std::stop_token stop = {}, std::optional<Integer> feedback_time = {},
+                bool trading = true);
+    void finish_strategy(Integer now);
     void fault(const std::string &reason);
     std::uint64_t suppressed_commands() const { return suppressed_; }
     const std::string &last_reject() const { return last_reject_; }
+    const auto &create_rejections() const { return create_rejections_; }
     void stop() { execution_.stop(); }
 };
 

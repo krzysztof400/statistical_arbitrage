@@ -175,3 +175,236 @@ def test_engine_cli_writes_named_matrix_runs_from_recording(binary, tmp_path):
     assert first["normalized_sha256"] == second["normalized_sha256"]
     assert first["artifacts"]["fills.parquet"] == second["artifacts"]["fills.parquet"]
     assert json.loads((output / "baseline" / "engine.json").read_text())["state"]["fills"] == 1
+
+
+@pytest.fixture
+def pair_config():
+    config = json.loads((CONFIG.parent / "fixed-pair-replay.json").read_text())
+    config["fixed_pair"].update(warmup_ns=0, evaluation_interval_ns=5, unwind_timeout_ns=20)
+    return config
+
+
+def pair_book(time_ns, index, symbol, bid, ask, *, bid_lots=5, ask_lots=5):
+    return book(time_ns, index, symbol, ((bid, bid_lots),), ((ask, ask_lots),))
+
+
+@pytest.mark.parametrize(("signal", "side_a", "side_b"), [
+    ((190, 192), "Buy", "Sell"), ((210, 212), "Sell", "Buy"),
+])
+def test_fixed_pair_warmup_size_entry_exit_and_reports(binary, pair_config, tmp_path, signal, side_a, side_b):
+    pair_config["fixed_pair"]["warmup_ns"] = 10
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42),
+        pair_book(101, 2, "AAAUSDT", *signal),
+        pair_book(110, 3, "AAAUSDT", *signal),
+        pair_book(111, 4, "AAAUSDT", *signal),
+        pair_book(130, 5, "AAAUSDT", 200, 202),
+    )
+    result = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=3))
+    engine = result.report.engine
+    assert [(row["time_ns"], row["side"], row["lots"], row["reduce_only"]) for row in engine["commands"]] == [
+        (111, side_a, 3, False), (111, side_b, 2, False),
+        (130, side_b, 3, True), (130, side_a, 2, True),
+    ]
+    assert len(result.fills) == 4
+    assert all(position.position == 0 for position in result.account.positions.values())
+    assert engine["state"]["strategy"]["phase"] == "flat"
+    provenance = dict(git_commit="fixture", input_hashes=["fixture"], parser_version=1)
+    report = write_report(tmp_path / "pair", result.report, provenance=provenance, equity_interval_ns=1)
+    assert report["equity_start_ns"] == "111"
+    assert json.loads((tmp_path / "pair/metrics.json").read_text())["evidence"] == "fixed_pair_strategy"
+    repeated = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=3))
+    assert write_report(tmp_path / "repeat", repeated.report, provenance=provenance, equity_interval_ns=1) == report
+
+
+def test_fixed_pair_waits_for_both_legs_and_retries_partial_unwind(binary, pair_config):
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42, bid_lots=1),
+        pair_book(101, 2, "AAAUSDT", 190, 192, bid_lots=1),
+        pair_book(115, 3, "AAAUSDT", 190, 192),
+        pair_book(140, 4, "BBBUSDT", 40, 42),
+    )
+    result = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=4))
+    commands = result.report.engine["commands"]
+    assert [(r["time_ns"], r["symbol"], r["lots"], r["reduce_only"]) for r in commands] == [
+        (101, "AAAUSDT", 3, False), (101, "BBBUSDT", 2, False),
+        (105, "AAAUSDT", 3, True), (105, "BBBUSDT", 1, True),
+        (115, "AAAUSDT", 2, True),
+    ]
+    status = result.report.engine["state"]["strategy"]
+    assert (status["phase"], status["incomplete_batches"], status["unwind_attempts"]) == ("halted", 1, 2)
+    assert all(position.position == 0 for position in result.account.positions.values())
+
+
+def test_fixed_pair_unwinds_after_local_second_leg_rejection(binary, pair_config):
+    pair_config["risk"]["max_gross"] = "0.31"
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42),
+        pair_book(101, 2, "AAAUSDT", 190, 192),
+        pair_book(120, 3, "AAAUSDT", 190, 192),
+    )
+    result = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=2))
+    engine = result.report.engine
+    assert [(row["id"], row["reduce_only"]) for row in engine["commands"]] == [
+        ("pair-1", False), ("pair-3", True),
+    ]
+    assert engine["risk_rejections"] == [{"time_ns": 101, "id": "pair-2", "reason": "gross_or_margin_limit"}]
+    assert result.account.positions["AAAUSDT"].position == 0
+    assert engine["state"]["strategy"]["phase"] == "halted"
+
+
+def test_fixed_pair_unwinds_after_exchange_rejection(binary, pair_config):
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42),
+        pair_book(101, 2, "AAAUSDT", 190, 192),
+        pair_book(105, 3, "BBBUSDT", 42, 42),
+        pair_book(120, 4, "BBBUSDT", 40, 42),
+        pair_book(140, 5, "AAAUSDT", 190, 192),
+    )
+    result = run_engine_replay(binary, pair_config, events, order_latency=LatencySpec(value_ns=10))
+    engine = result.report.engine
+    assert engine["state"]["orders"]["pair-2"]["status"] == "Rejected"
+    assert engine["commands"][-1]["time_ns"] == 120
+    assert engine["commands"][-1]["reduce_only"]
+    assert result.account.positions["AAAUSDT"].position == 0
+
+
+def test_fixed_pair_keeps_residual_when_recovery_expires(binary, pair_config):
+    pair_config["fixed_pair"]["unwind_timeout_ns"] = 10
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42, bid_lots=1),
+        pair_book(101, 2, "AAAUSDT", 190, 192, bid_lots=1),
+        pair_book(115, 3, "AAAUSDT", 190, 192),
+    )
+    result = run_engine_replay(binary, pair_config, events)
+    state = result.report.engine["state"]
+    assert state["strategy"]["phase"] == "halted"
+    assert state["strategy"]["unwind_attempts"] == 1
+    assert state["positions"]["AAAUSDT"]["lots"] == 2
+
+
+def test_fixed_pair_drains_late_feedback_without_forced_exit(binary, pair_config, tmp_path):
+    events = (pair_book(100, 1, "BBBUSDT", 40, 42), pair_book(101, 2, "AAAUSDT", 190, 192))
+    result = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=100))
+    assert len(result.fills) == 2
+    assert result.report.engine["state"]["strategy"]["phase"] == "open"
+    assert result.account.positions["AAAUSDT"].position == 3
+    assert result.account.positions["BBBUSDT"].position == -2
+    write_report(tmp_path / "open", result.report,
+                 provenance=dict(git_commit="fixture", input_hashes=["fixture"], parser_version=1),
+                 equity_interval_ns=1)
+    exposure = json.loads((tmp_path / "open/metrics.json").read_text())["final_exposure"]
+    assert exposure == {"gross_notional": "1351/4000", "net_notional": "941/4000",
+                        "signed_notional_by_symbol": {"AAAUSDT": "573/2000", "BBBUSDT": "-41/800"}}
+
+
+def test_fixed_pair_uses_source_age_and_restarts_warmup_after_gap(binary, pair_config, tmp_path):
+    pair_config["fixed_pair"].update(warmup_ns=5, max_book_age_ns=8)
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42),
+        pair_book(101, 2, "AAAUSDT", 190, 192),
+        pair_book(105, 3, "AAAUSDT", 190, 192),
+        pair_book(109, 4, "BBBUSDT", 40, 42),
+        pair_book(110, 5, "AAAUSDT", 190, 192),
+        pair_book(113, 6, "AAAUSDT", 190, 192),
+    )
+    result = run_engine_replay(binary, pair_config, events, market_data_latency=LatencySpec(value_ns=3),
+                               end_time_ns=120)
+    assert result.fills == ()
+    status = result.report.engine["state"]["strategy"]
+    assert status["evaluation_start_ns"] is None
+    assert status["invalid_or_stale_ns"] > 0
+    manifest = write_report(tmp_path / "warmup", result.report,
+                            provenance=dict(git_commit="fixture", input_hashes=["fixture"], parser_version=1))
+    assert manifest["equity_start_ns"] is None
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("symbols", ["AAAUSDT", "AAAUSDT"]), ("hedge_ratio", "0.1"),
+    ("entry_threshold", "0.5"), ("evaluation_interval_ns", 0), ("max_book_age_ns", 1000000001),
+])
+def test_fixed_pair_rejects_invalid_startup_parameters(binary, pair_config, key, value):
+    pair_config["fixed_pair"][key] = value
+    with pytest.raises(EngineProtocolError, match="invalid fixed-pair"):
+        run_engine_replay(binary, pair_config, ())
+
+
+def test_fixed_pair_unwinds_partial_exit(binary, pair_config):
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42),
+        pair_book(101, 2, "AAAUSDT", 190, 192),
+        pair_book(110, 3, "AAAUSDT", 200, 202, bid_lots=1),
+        pair_book(115, 4, "AAAUSDT", 200, 202),
+        pair_book(125, 5, "BBBUSDT", 40, 42),
+    )
+    result = run_engine_replay(binary, pair_config, events)
+    engine = result.report.engine
+    assert [(row["time_ns"], row["symbol"], row["lots"], row["reduce_only"]) for row in engine["commands"]] == [
+        (101, "AAAUSDT", 3, False), (101, "BBBUSDT", 2, False),
+        (110, "AAAUSDT", 3, True), (110, "BBBUSDT", 2, True),
+        (110, "AAAUSDT", 2, True), (115, "AAAUSDT", 2, True),
+    ]
+    assert engine["state"]["strategy"]["phase"] == "halted"
+    assert result.account.positions["AAAUSDT"].position == 0
+
+
+def test_fixed_pair_preserves_one_leg_when_feedback_crosses_cutoff(binary, pair_config):
+    events = (
+        pair_book(100, 1, "BBBUSDT", 40, 42, bid_lots=1),
+        pair_book(101, 2, "AAAUSDT", 190, 192),
+    )
+    result = run_engine_replay(binary, pair_config, events, ack_latency=LatencySpec(value_ns=4), end_time_ns=120)
+    engine = result.report.engine
+    assert result.report.resolved_config["market_cutoff_ns"] == 101
+    assert engine["state"]["strategy"]["phase"] == "unwinding"
+    assert engine["state"]["strategy"]["unwind_attempts"] == 0
+    assert engine["state"]["positions"]["AAAUSDT"]["lots"] == 3
+    assert engine["state"]["positions"]["BBBUSDT"]["lots"] == -1
+
+
+def test_fixed_pair_paper_threaded_matches_reference(binary, pair_config, tmp_path):
+    import subprocess
+
+    pair_config["mode"] = "paper"
+    pair_config["snapshots"] = [
+        {"symbol": "BBBUSDT", "time_ns": 100, "bid": [40, 5], "ask": [42, 5]},
+        {"symbol": "AAAUSDT", "time_ns": 101, "bid": [190, 5], "ask": [192, 5]},
+        {"symbol": "AAAUSDT", "time_ns": 110, "bid": [200, 5], "ask": [202, 5]},
+    ]
+    config = tmp_path / "paper.json"
+    config.write_text(json.dumps(pair_config))
+    args = [binary, "--config", config]
+    reference = json.loads(subprocess.check_output(args))
+    assert json.loads(subprocess.check_output([*args, "--threaded"])) == reference
+    assert reference["fills"] == 4
+    assert reference["strategy_phase"] == "flat"
+
+
+def test_fixed_pair_cli_matrix_keeps_parameters_fixed_per_run(binary, pair_config, tmp_path):
+    import gzip
+
+    from backtester.research.engine_replay import main
+
+    config = tmp_path / "pair.json"
+    config.write_text(json.dumps(pair_config))
+    matrix = tmp_path / "matrix.json"
+    matrix.write_text(json.dumps([{"name": "baseline"},
+                                  {"name": "wide", "fixed_pair": {"entry_threshold": "10"}}]))
+    recording = tmp_path / "market.jsonl.gz"
+    with gzip.open(recording, "wt") as file:
+        for index, (symbol, bid, ask) in enumerate((
+            ("BBBUSDT", "10", "10.5"), ("AAAUSDT", "95", "96"), ("AAAUSDT", "100", "101"),
+        ), 1):
+            frame = {"topic": f"orderbook.1.{symbol}", "type": "snapshot", "cts": index,
+                     "data": {"s": symbol, "u": 1, "seq": 1, "b": [[bid, "0.1"]], "a": [[ask, "0.1"]]}}
+            file.write(f"{index * 1_000_000}\t{json.dumps(frame)}\n")
+    output = tmp_path / "runs"
+    main(["--engine", str(binary), "--config", str(config), "--output", str(output), "--matrix", str(matrix),
+          "--initial-session", "fixture", "--git-commit", "fixture", str(recording)])
+    first = json.loads((output / "baseline/engine.json").read_text())
+    second = json.loads((output / "wide/engine.json").read_text())
+    assert first["evidence"] == second["evidence"] == "fixed_pair_strategy"
+    assert first["config"]["fixed_pair"]["entry_threshold"] == "3"
+    assert second["config"]["fixed_pair"]["entry_threshold"] == "10"
+    assert first["state"]["fills"] == 4
+    assert second["state"]["fills"] == 0
