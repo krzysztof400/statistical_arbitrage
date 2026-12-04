@@ -57,6 +57,28 @@ outstanding orders. The fixed-pair strategy runs in fresh paper sessions and in
 deterministic simulator replay. The backtester instructions cover startup
 parameters, recovery and run artifacts. [Replay the C++ engine](backtest/README.md#replay-the-c-engine)
 
+### Read-only Bybit testnet probe
+
+Install libcurl 7.85+ and OpenSSL development headers (`libcurl4-openssl-dev`
+and `libssl-dev` on Ubuntu), then run from the repository root.
+
+```sh
+cmake -S engine -B build/bybit -G Ninja -DARB_ENABLE_BYBIT_TESTNET=ON
+cmake --build build/bybit --parallel 2
+ctest --test-dir build/bybit -L bybit --output-on-failure
+./build/bybit/bybit/bybit_testnet BTCUSDT
+```
+
+The probe queries instrument metadata and a public REST order-book snapshot on
+testnet. It prints the matching-engine timestamp in nanoseconds, best bid and ask
+in integer ticks and lots, and instrument steps as exact rational numbers. The
+CTest suite runs offline.
+
+To check signed access to a unified wallet, supply a read-only testnet key via
+`BYBIT_TESTNET_API_KEY` and `BYBIT_TESTNET_API_SECRET` and append `--wallet`.
+Use a synchronized system clock. This reports whether the wallet request
+succeeded. [Bybit V5 authentication](https://bybit-exchange.github.io/docs/v5/guide)
+
 ### Queue benchmark
 
 Measure a compiled variant after its ThreadSanitizer and native FIFO, wraparound,
