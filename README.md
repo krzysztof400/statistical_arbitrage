@@ -74,6 +74,13 @@ testnet. It prints the matching-engine timestamp in nanoseconds, best bid and as
 in integer ticks and lots, and instrument steps as exact rational numbers. The
 CTest suite runs offline.
 
+For the public depth-50 WebSocket probe, use libcurl 8.15+ with `wss` support
+and run `./build/bybit/bybit/bybit_testnet BTCUSDT --stream`. It reports the
+latest valid book after the subscription and first heartbeat are confirmed,
+typically after 20 seconds. On failure it tries up to three connections, each
+with a fresh snapshot. The JSON field `websocket_attempts` shows how many
+connections were needed. [Bybit public WebSocket](https://bybit-exchange.github.io/docs/v5/ws/connect)
+
 To check signed access to a unified wallet, supply a read-only testnet key via
 `BYBIT_TESTNET_API_KEY` and `BYBIT_TESTNET_API_SECRET` and append `--wallet`.
 Use a synchronized system clock. This reports whether the wallet request

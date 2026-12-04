@@ -1,4 +1,5 @@
 #include "rest.hpp"
+#include "public_stream.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <curl/curl.h>
@@ -77,8 +78,9 @@ Json::Value level_json(arb::Level level) {
 
 int main(int argc, char **argv) {
     const bool wallet = argc == 3 && std::string_view(argv[2]) == "--wallet";
-    if (argc != 2 && !wallet) {
-        std::cerr << "usage: bybit_testnet SYMBOL [--wallet]\n";
+    const bool stream = argc == 3 && std::string_view(argv[2]) == "--stream";
+    if (argc != 2 && !wallet && !stream) {
+        std::cerr << "usage: bybit_testnet SYMBOL [--wallet | --stream]\n";
         return 2;
     }
     try {
@@ -92,22 +94,27 @@ int main(int argc, char **argv) {
         CurlRuntime curl;
         const auto query = "category=linear&symbol=" + symbol;
         const auto instrument = arb::bybit::linear_instrument(get("/v5/market/instruments-info", query), symbol);
-        const auto snapshot = arb::bybit::orderbook_snapshot(
-            get("/v5/market/orderbook", query + "&limit=50"), symbol, instrument);
-        arb::Book book;
-        const auto view = book.apply(snapshot.update, snapshot.exchange_time_ns);
-        if (!view.valid)
-            throw std::runtime_error("Bybit returned an invalid order book snapshot");
-
         Json::Value output;
         output["symbol"] = symbol;
         output["tick_size"] = instrument.tick.get_str();
         output["qty_step"] = instrument.lot.get_str();
-        output["exchange_time_ns"] = Json::Int64(snapshot.exchange_time_ns);
-        output["update_id"] = Json::Int64(snapshot.update.id);
-        output["sequence"] = Json::Int64(snapshot.update.sequence);
-        output["bid"] = level_json(view.bid);
-        output["ask"] = level_json(view.ask);
+        arb::bybit::PublicBookResult book;
+        if (stream) {
+            book = arb::bybit::probe_testnet_stream(symbol, instrument);
+            output["websocket_attempts"] = book.attempts;
+        } else {
+            const auto snapshot = arb::bybit::orderbook_snapshot(
+                get("/v5/market/orderbook", query + "&limit=50"), symbol, instrument);
+            book = {arb::Book{}.apply(snapshot.update, snapshot.exchange_time_ns),
+                    snapshot.update.id, snapshot.update.sequence};
+            if (!book.view.valid)
+                throw std::runtime_error("Bybit returned an invalid order book snapshot");
+        }
+        output["exchange_time_ns"] = Json::Int64(book.view.time);
+        output["update_id"] = Json::Int64(book.update_id);
+        output["sequence"] = Json::Int64(book.sequence);
+        output["bid"] = level_json(book.view.bid);
+        output["ask"] = level_json(book.view.ask);
         if (wallet) {
             const std::string wallet_query = "accountType=UNIFIED";
             const auto utc_ms = std::chrono::duration_cast<std::chrono::milliseconds>(

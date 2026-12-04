@@ -1,4 +1,5 @@
 #include "rest.hpp"
+#include "book_wire.hpp"
 #include <algorithm>
 #include <limits>
 #include <openssl/hmac.h>
@@ -20,14 +21,15 @@ Integer integer(const Json::Value &object, const char *name) {
     return value.asInt64();
 }
 
-std::vector<Level> levels(const Json::Value &rows, const Instrument &instrument) {
+std::vector<Level> levels(const Json::Value &rows, const Instrument &instrument,
+                          Integer minimum_lots) {
     std::vector<Level> out;
     out.reserve(rows.size());
     for (const auto &row : rows) {
         if (!row.isArray() || row.size() != 2 || !row[0].isString() || !row[1].isString())
             throw std::invalid_argument("invalid Bybit price level");
         out.push_back({units(row[0].asString(), instrument.tick, 1),
-                       units(row[1].asString(), instrument.lot, 1)});
+                       units(row[1].asString(), instrument.lot, minimum_lots)});
     }
     return out;
 }
@@ -103,20 +105,30 @@ Instrument linear_instrument(const Json::Value &result, const std::string &symbo
     return instrument;
 }
 
+BookUpdate wire::book_update(const Json::Value &data, const std::string &symbol,
+                             const Instrument &instrument, bool snapshot) {
+    if (!data.isObject() || data["s"] != symbol)
+        throw std::invalid_argument("unexpected Bybit order book symbol");
+    const auto id = integer(data, "u");
+    const auto sequence = integer(data, "seq");
+    if (id <= 0 || sequence <= 0 || (!snapshot && id == 1))
+        throw std::invalid_argument("invalid Bybit order book identity");
+    const Integer minimum_lots = snapshot ? 1 : 0;
+    return {id, sequence, snapshot,
+            levels(field(data, "b", Json::arrayValue), instrument, minimum_lots),
+            levels(field(data, "a", Json::arrayValue), instrument, minimum_lots)};
+}
+
+Integer wire::book_time_ns(const Json::Value &message) {
+    const auto time_ms = integer(message, "cts");
+    if (time_ms <= 0)
+        throw std::invalid_argument("invalid Bybit order book time");
+    return timestamp_ns(time_ms);
+}
+
 Snapshot orderbook_snapshot(const Json::Value &result, const std::string &symbol,
                             const Instrument &instrument) {
-    if (!result.isObject() || result["s"] != symbol)
-        throw std::invalid_argument("unexpected Bybit order book symbol");
-    auto id = integer(result, "u");
-    auto sequence = integer(result, "seq");
-    auto time_ms = integer(result, "cts");
-    if (id <= 0 || sequence <= 0 || time_ms <= 0)
-        throw std::invalid_argument("invalid Bybit order book identity or time");
-    const auto time_ns = timestamp_ns(time_ms);
-    BookUpdate update{id, sequence, true, {}, {}};
-    update.bids = levels(field(result, "b", Json::arrayValue), instrument);
-    update.asks = levels(field(result, "a", Json::arrayValue), instrument);
-    return {std::move(update), time_ns};
+    return {wire::book_update(result, symbol, instrument, true), wire::book_time_ns(result)};
 }
 
 void validate_unified_wallet(const Json::Value &result) {
